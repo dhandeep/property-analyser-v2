@@ -21,7 +21,13 @@ No build step. No backend. Open `index.html` in a browser.
 2. Pick any `.json` file from `data/` — your previously researched deals
 3. Tweak inputs manually as needed
 
-### Option C — Enter manually
+### Option C — Load from cloud
+Click **☁ Load from cloud**, enter the passcode (asked once per browser), and tick up to 4
+saved properties. The site only reads; properties are uploaded from your machine with
+`infra/scripts/put-property.mjs`. Setup and deploy steps are in [`infra/README.md`](infra/README.md).
+The button only appears once `CLOUD_API` is set in `index.html`.
+
+### Option D — Enter manually
 Fill in the blue input fields directly. Every field has a tooltip (hover the label).
 All % fields are plain numbers: enter `7` for 7%, not `0.07`.
 
@@ -167,6 +173,7 @@ re-analyzer/
 ├── README.md           # This file
 ├── TODO.md             # Feature backlog
 ├── RESEARCH_PROMPT.md  # Prompt to use with Claude for new property research
+├── infra/              # Read-only cloud API (Lambda + SAM) — see infra/README.md
 └── data/
     ├── _template.json              # Blank property template
     ├── bothell-sfh-103rd.json      # 19314 103rd Ave NE

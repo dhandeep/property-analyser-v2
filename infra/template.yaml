@@ -1,0 +1,90 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Read-only API for the property-analyser DynamoDB table
+
+Parameters:
+  TableName:
+    Type: String
+    Default: property-analyser
+    Description: Existing DynamoDB table (partition key "id", string)
+  PasscodeParam:
+    Type: String
+    Default: /property-analyser/passcode
+    Description: SSM SecureString holding the passcode (create it before deploying)
+  AllowedOrigin:
+    Type: String
+    Default: https://property.dhanjas.com
+  ReservedConcurrency:
+    Type: Number
+    Default: 5
+    Description: Max concurrent invocations. Set 0 to skip (needed on accounts with a low concurrency quota).
+  AlertEmail:
+    Type: String
+    Default: ''
+    Description: Email for the monthly AWS cost alert. Leave empty to skip the budget.
+  BudgetUsd:
+    Type: Number
+    Default: 5
+
+Conditions:
+  HasReservedConcurrency: !Not [!Equals [!Ref ReservedConcurrency, 0]]
+  HasAlertEmail: !Not [!Equals [!Ref AlertEmail, '']]
+
+Resources:
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: index.handler
+      Runtime: nodejs22.x
+      Architectures: [arm64]
+      MemorySize: 256
+      Timeout: 10
+      ReservedConcurrentExecutions: !If [HasReservedConcurrency, !Ref ReservedConcurrency, !Ref AWS::NoValue]
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref TableName
+          PASSCODE_PARAM: !Ref PasscodeParam
+      FunctionUrlConfig:
+        AuthType: NONE
+        Cors:
+          AllowOrigins: [!Ref AllowedOrigin]
+          AllowMethods: [GET]
+          AllowHeaders: [x-passcode]
+          MaxAge: 3600
+      Policies:
+        - Statement:
+            - Sid: ReadTable
+              Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:Scan]
+              Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TableName}
+            - Sid: ReadPasscode
+              Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${PasscodeParam}
+
+  ApiFunctionLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${ApiFunction}
+      RetentionInDays: 14
+
+  CostBudget:
+    Type: AWS::Budgets::Budget
+    Condition: HasAlertEmail
+    Properties:
+      Budget:
+        BudgetName: !Sub ${AWS::StackName}-monthly
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: !Ref BudgetUsd, Unit: USD }
+      NotificationsWithSubscribers:
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 80 }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+        - Notification: { NotificationType: FORECASTED, ComparisonOperator: GREATER_THAN, Threshold: 100 }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AlertEmail }]
+
+Outputs:
+  ApiUrl:
+    Description: Paste this into CLOUD_API in index.html
+    Value: !GetAtt ApiFunctionUrl.FunctionUrl

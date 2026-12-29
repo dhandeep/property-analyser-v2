@@ -120,6 +120,15 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
 .cmp-table .worst{color:var(--red)}
 
 /* Empty */
+.modal-bg{position:fixed;inset:0;background:#0008;display:flex;align-items:center;justify-content:center;z-index:200;padding:16px}
+.modal{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);width:440px;max-width:100%;max-height:80vh;display:flex;flex-direction:column}
+.modal-head{padding:12px 16px;border-bottom:1px solid var(--border);font-size:13px;font-weight:600;display:flex;justify-content:space-between;align-items:center}
+.modal-body{overflow-y:auto;padding:6px 0;flex:1;min-height:60px}
+.modal-row{display:flex;gap:10px;align-items:center;padding:7px 16px;font-size:12px;cursor:pointer}
+.modal-row:hover{background:var(--surface2)}
+.modal-row.dim{opacity:.4;cursor:not-allowed}
+.modal-row .m-price{margin-left:auto;font-family:var(--mono);color:var(--muted)}
+.modal-foot{padding:10px 16px;border-top:1px solid var(--border);display:flex;gap:8px;align-items:center}
 .empty{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:60px 24px;text-align:center;gap:8px}
 .empty-icon{font-size:36px;opacity:.25}
 .empty-text{font-size:13px;color:var(--muted)}
@@ -301,6 +310,80 @@ const SEED = [
    appx_pct:'3.5',hold:'5',sell_cost_pct:'6',rent_grow_pct:'3',exit_cap_pct:'5'},
 ];
 const COLORS=['#00C9A7','#70AD47','#E7A320','#7030A0'];
+
+// ─── CLOUD (read-only) ───────────────────────────────────────────────────────
+// Function URL from `sam deploy` output (not a secret). Empty = cloud disabled.
+const CLOUD_API = '';
+const PASS_KEY = 'pa_cloud_passcode';
+const getPass  = () => { try { return localStorage.getItem(PASS_KEY); } catch { return null; } };
+const setPass  = v => { try { v ? localStorage.setItem(PASS_KEY, v) : localStorage.removeItem(PASS_KEY); } catch {} };
+
+// GET from the cloud API; asks for the passcode once, and again after a 401.
+async function cloudGet(path) {
+  if (!CLOUD_API) throw new Error('Cloud not configured');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let pass = getPass();
+    if (!pass) {
+      pass = window.prompt(attempt ? 'Wrong passcode — try again:' : 'Cloud passcode:');
+      if (!pass) throw new Error('Passcode required');
+      setPass(pass);
+    }
+    const res = await fetch(CLOUD_API.replace(/\/+$/, '') + path, { headers: { 'x-passcode': pass } });
+    if (res.status === 401) { setPass(null); continue; }
+    if (!res.ok) throw new Error(`Cloud error ${res.status}`);
+    return res.json();
+  }
+  throw new Error('Wrong passcode');
+}
+
+function CloudPicker({onLoad, onClose}) {
+  const [items, setItems] = useState(null);
+  const [err, setErr] = useState(null);
+  const [sel, setSel] = useState([]);
+  const [busy, setBusy] = useState(false);
+  React.useEffect(() => {
+    cloudGet('/properties').then(d => setItems(d.items || [])).catch(e => setErr(e.message));
+  }, []);
+  const toggle = id => setSel(s => s.includes(id) ? s.filter(x => x !== id) : s.length < 4 ? [...s, id] : s);
+  const load = async () => {
+    setBusy(true); setErr(null);
+    try {
+      const full = await Promise.all(sel.map(id => cloudGet('/properties/' + encodeURIComponent(id))));
+      onLoad(full);
+    } catch (e) { setErr(e.message); setBusy(false); }
+  };
+  return (
+    <div className="modal-bg" onClick={e => e.target === e.currentTarget && onClose()}>
+      <div className="modal">
+        <div className="modal-head">
+          <span>Load from cloud <span style={{color:'var(--muted)',fontWeight:400}}>· pick up to 4</span></span>
+          <button className="btn btn-ghost" onClick={onClose}>✕</button>
+        </div>
+        <div className="modal-body">
+          {!items && !err && <div className="modal-row" style={{cursor:'default',color:'var(--muted)'}}>Loading…</div>}
+          {items && !items.length && <div className="modal-row" style={{cursor:'default',color:'var(--muted)'}}>No saved properties yet</div>}
+          {items && items.map(it => {
+            const on = sel.includes(it.id), full = !on && sel.length >= 4;
+            return (
+              <label key={it.id} className={`modal-row${full?' dim':''}`}>
+                <input type="checkbox" checked={on} disabled={full} onChange={() => toggle(it.id)}/>
+                <span>{it.name || it.id}<span style={{color:'var(--muted)'}}>{it.type ? ` · ${it.type}` : ''}</span></span>
+                <span className="m-price">{it.price ? fd(parseFloat(it.price)) : ''}</span>
+              </label>
+            );
+          })}
+        </div>
+        <div className="modal-foot">
+          <button className="btn btn-primary" disabled={!sel.length || busy} onClick={load}>
+            {busy ? 'Loading…' : `Load ${sel.length || ''}`}
+          </button>
+          {err && <span className="status status-err">{err}</span>}
+          <span style={{marginLeft:'auto',fontSize:11,color:'var(--muted)'}}>{sel.length}/4 selected</span>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 // ─── CHART ───────────────────────────────────────────────────────────────────
 function Chart({years}) {
@@ -618,6 +701,7 @@ function App() {
   const [paste, setPaste] = useState('');
   const [status, setStatus] = useState(null);
   const [loadStatus, setLoadStatus] = useState(null);
+  const [cloudOpen, setCloudOpen] = useState(false);
   const fileInputRef = useRef(null);
 
   // Load one or more .json files from data/ folder
@@ -732,7 +816,27 @@ function App() {
       }
     });
 
+    // Carry identity and research notes through untouched (calc() ignores them)
+    if (d.id != null && d.id !== '') flat.id = String(d.id);
+    if (d._meta && typeof d._meta === 'object') flat._meta = d._meta;
+
     return flat;
+  };
+
+  // Same slot rules as file loading: 1 → current tab, several → slots A–D
+  const loadFromCloud = items => {
+    if (items.length === 1) {
+      const updated = [...props];
+      updated[tab] = normalize(items[0], tab);
+      setProps(updated);
+    } else {
+      const next = items.slice(0,4).map((d,i) => normalize(d, i));
+      while (next.length < 4) next.push({...SEED[next.length]});
+      setProps(next); setTab(0);
+    }
+    setCloudOpen(false); setView('overview');
+    setLoadStatus({ok:true, msg:`Loaded ${items.length} from cloud`});
+    setTimeout(()=>setLoadStatus(null), 3000);
   };
 
   const parsePaste = () => {
@@ -776,6 +880,10 @@ function App() {
           >
             📂 Load Saved
           </button>
+          {CLOUD_API && (
+            <button className="btn btn-ghost" title="Load up to 4 saved properties from the cloud"
+              onClick={()=>setCloudOpen(true)}>☁ Load from cloud</button>
+          )}
           <input
             ref={fileInputRef}
             type="file"
@@ -842,6 +950,7 @@ function App() {
           </div>
         </div>
       </div>
+      {cloudOpen && <CloudPicker onLoad={loadFromCloud} onClose={()=>setCloudOpen(false)}/>}
     </div>
   );
 }
