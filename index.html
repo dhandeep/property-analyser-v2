@@ -52,6 +52,24 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
 .field-lbl.has-tip{text-decoration:underline dotted;text-decoration-color:#3a4d60}
 .field-inp{width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:3px;color:var(--text);font-family:var(--mono);font-size:12px;padding:3px 6px;text-align:right;outline:none}
 .field-inp:focus{border-color:var(--accent)}
+/* Data gaps: missing / guessed / defaulted / low-confidence inputs */
+.flag-badge{display:inline-block;font-size:8px;font-weight:700;letter-spacing:.05em;padding:1px 4px;border-radius:3px;margin-left:6px;vertical-align:1px;text-decoration:none}
+.field.flag-missing .field-inp{border-color:var(--red);background:#FF475714}
+.field.flag-guessed .field-inp{border-color:#FF8A3D;background:#FF8A3D14}
+.field.flag-defaulted .field-inp{border-color:#FFB80080;border-style:dashed}
+.field.flag-low .field-inp{border-color:#8FA8FF}
+.flag-badge.missing{background:#FF475730;color:var(--red)}
+.flag-badge.guessed{background:#FF8A3D30;color:#FF8A3D}
+.flag-badge.defaulted{background:#FFB80026;color:var(--yellow)}
+.flag-badge.low{background:#8FA8FF26;color:#8FA8FF}
+.field-lbl[data-tip]:hover::after{white-space:pre-line}
+.has-note::before{content:'🛈 ';font-size:10px;color:#8FA8FF;text-decoration:none}
+.gap-banner{margin:10px 16px 4px;padding:8px 10px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface2);font-size:11px;color:var(--muted);display:flex;flex-direction:column;gap:6px}
+.gap-banner .chips{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+.gap-banner .flag-badge{margin-left:0;font-size:9px;padding:2px 6px}
+.gap-banner details summary{cursor:pointer;color:var(--red)}
+.gap-banner ul{margin:4px 0 0 16px;color:var(--text);line-height:1.45}
+.gap-note{margin-bottom:12px;padding:8px 12px;border:1px solid #FF8A3D60;background:#FF8A3D12;border-radius:var(--r);font-size:12px;color:var(--text)}
 .field-inp.auto{background:transparent;border-color:transparent;color:var(--muted);pointer-events:none}
 .field-inp[type=number]{-moz-appearance:textfield}
 .field-inp[type=number]::-webkit-inner-spin-button{display:none}
@@ -311,6 +329,41 @@ const SEED = [
 ];
 const COLORS=['#00C9A7','#70AD47','#E7A320','#7030A0'];
 
+// ─── DATA GAPS ───────────────────────────────────────────────────────────────
+// Standard assumptions used when a loaded property leaves a field out
+// (same values as data/_template.json). Facts like price or rent have no default.
+const DEFAULTS = {
+  type:'SFH', reno:'0', hoa_mo:'0', dp_pct:'20', ir_pct:'7.0', term:'30', other_mo:'0',
+  vac_pct:'5', mgmt_pct:'8', rep_pct:'1.0', capex_pct:'0.5', landscape:'0', other_exp:'0',
+  appx_pct:'3.5', hold:'5', sell_cost_pct:'6', rent_grow_pct:'3.0', exit_cap_pct:'5.0',
+};
+// Research JSON field names → internal keys (for _meta.confidence_low and _meta.notes)
+const FIELD_ALIAS = {
+  purchase_price:'price', closing_costs:'closing', initial_renovation:'reno', renovation:'reno',
+  hoa_monthly:'hoa_mo', year_built:'yr_built', sq_ft:'sqft', square_footage:'sqft',
+  bedrooms:'beds', bathrooms:'baths', down_payment_pct:'dp_pct', interest_rate:'ir_pct',
+  loan_term:'term', monthly_gross_rent:'rent_mo', monthly_rent:'rent_mo',
+  other_monthly_income:'other_mo', other_income:'other_mo', vacancy_pct:'vac_pct',
+  property_taxes_annual:'ptax', property_taxes:'ptax', insurance_annual:'ins', insurance:'ins',
+  property_mgmt_pct:'mgmt_pct', management_pct:'mgmt_pct', repairs_pct:'rep_pct',
+  landscaping_utilities_annual:'landscape', landscaping:'landscape', other_expenses:'other_exp',
+  appreciation_pct:'appx_pct', hold_period:'hold', selling_costs_pct:'sell_cost_pct',
+  selling_costs:'sell_cost_pct', rent_growth_pct:'rent_grow_pct', rent_growth:'rent_grow_pct',
+  exit_cap_rate_pct:'exit_cap_pct', exit_cap_rate:'exit_cap_pct', property_type:'type',
+};
+const FLAG_LABEL = {missing:'MISSING', guessed:'GUESS', defaulted:'DEFAULT', low:'LOW'};
+const flagCounts = p => Object.values(p._flags||{}).reduce((c,f)=>(c[f.kind]=(c[f.kind]||0)+1,c),{});
+const withoutFlags = (p, keys) => {
+  if (!p._flags || !keys.some(k => p._flags[k])) return p;
+  const f = {...p._flags}; keys.forEach(k => delete f[k]);
+  const n = {...p, _flags: f};
+  if (!Object.keys(f).length) delete n._flags;
+  return n;
+};
+// _meta.notes keyed by internal field name
+const notesByKey = meta => Object.fromEntries(
+  Object.entries(meta?.notes || {}).map(([k,v]) => [FIELD_ALIAS[k] || k, String(v)]));
+
 // ─── CLOUD (read-only) ───────────────────────────────────────────────────────
 // Function URL from `sam deploy` output (not a secret). Empty = cloud disabled.
 const CLOUD_API = '';
@@ -415,17 +468,20 @@ function Chart({years}) {
 }
 
 // ─── FIELD ───────────────────────────────────────────────────────────────────
-function Field({label, tip, value, onChange, auto, type='number', placeholder, step}) {
+function Field({label, tip, value, onChange, auto, type='number', placeholder, step, flag, note}) {
+  const fullTip = [flag && flag.text, note && `Research note: ${note}`, tip].filter(Boolean).join('\n\n');
   return (
-    <div className="field">
-      <span className={`field-lbl${tip?' has-tip':''}`} data-tip={tip||undefined}>{label}</span>
+    <div className={`field${flag?' flag-'+flag.kind:''}`}>
+      <span className={`field-lbl${fullTip?' has-tip':''}${note?' has-note':''}`} data-tip={fullTip||undefined}>
+        {label}{flag && <span className={`flag-badge ${flag.kind}`}>{FLAG_LABEL[flag.kind]}</span>}
+      </span>
       <input
         className={`field-inp${auto?' auto':''}`}
         type={auto ? 'text' : type}
         value={auto ? (value??'—') : (value??'')}
         onChange={auto ? undefined : e=>onChange(e.target.value)}
         readOnly={auto}
-        placeholder={placeholder}
+        placeholder={flag?.kind==='missing' ? 'missing' : placeholder}
         step={step}
       />
     </div>
@@ -435,63 +491,95 @@ function Field({label, tip, value, onChange, auto, type='number', placeholder, s
 // ─── INPUT PANEL ─────────────────────────────────────────────────────────────
 function InputPanel({prop:p, onChange}) {
   const r = calc(p);
-  const s = k => v => onChange({...p,[k]:v});
+  // Editing a field means it's now your value: drop its gap flag
+  const s = k => v => onChange(withoutFlags({...p,[k]:v}, [k]));
   const af = v => v!=null&&v!=='' ? fd(v) : '—';
   const ap = v => v!=null&&v!=='' ? fp(v) : '—';
+  const fl = k => p._flags?.[k];
+  const notes = notesByKey(p._meta);
+  const nt = k => notes[k];
+  const counts = flagCounts(p);
+  const redFlags = Array.isArray(p._meta?.red_flags) ? p._meta.red_flags : [];
+  const chips = [['missing','missing'],['guessed','guessed'],['defaulted','defaulted'],['low','low confidence']]
+    .filter(([k]) => counts[k]);
   return (
     <div className="inputs-body">
+      {(chips.length > 0 || redFlags.length > 0) && (
+        <div className="gap-banner">
+          {chips.length > 0 && (
+            <div className="chips">
+              {chips.map(([k,lbl]) => <span key={k} className={`flag-badge ${k}`}>{counts[k]} {lbl}</span>)}
+              <span>· hover a highlighted field for details</span>
+            </div>
+          )}
+          {redFlags.length > 0 && (
+            <details>
+              <summary>⚑ {redFlags.length} red flag{redFlags.length===1?'':'s'}</summary>
+              <ul>{redFlags.map((f,i) => <li key={i}>{String(f)}</li>)}</ul>
+            </details>
+          )}
+        </div>
+      )}
       <div className="sec-head">A — Property</div>
-      <Field label="Name" type="text" value={p.name} onChange={s('name')} placeholder="123 Main St"/>
-      <Field label="Type" type="text" value={p.type} onChange={s('type')} placeholder="SFH / Condo / MFH"/>
-      <Field label="Purchase Price $" tip="Agreed or listed price" value={p.price} onChange={s('price')} placeholder="650000"/>
-      <Field label="Closing Costs $" tip="Typically ~2% of price in WA" value={p.closing} onChange={s('closing')} placeholder="13000"/>
-      <Field label="Renovation $" tip="One-time upfront; 0 if move-in ready" value={p.reno} onChange={s('reno')} placeholder="0"/>
-      <Field label="HOA Monthly $" tip="0 for SFH with no HOA" value={p.hoa_mo} onChange={s('hoa_mo')} placeholder="0"/>
-      <Field label="Year Built" value={p.yr_built} onChange={s('yr_built')} placeholder="2005"/>
-      <Field label="Sq Ft" value={p.sqft} onChange={s('sqft')} placeholder="1800"/>
-      <Field label="Beds" type="number" value={p.beds} onChange={s('beds')} placeholder="3"/>
-      <Field label="Baths" type="number" value={p.baths} onChange={s('baths')} placeholder="2" step="0.5"/>
+      <Field label="Name" type="text" value={p.name} onChange={s('name')} flag={fl('name')} note={nt('name')} placeholder="123 Main St"/>
+      <Field label="Type" type="text" value={p.type} onChange={s('type')} flag={fl('type')} note={nt('type')} placeholder="SFH / Condo / MFH"/>
+      <Field label="Purchase Price $" tip="Agreed or listed price" value={p.price} onChange={s('price')} flag={fl('price')} note={nt('price')} placeholder="650000"/>
+      <Field label="Closing Costs $" tip="Typically ~2% of price in WA" value={p.closing} onChange={s('closing')} flag={fl('closing')} note={nt('closing')} placeholder="13000"/>
+      <Field label="Renovation $" tip="One-time upfront; 0 if move-in ready" value={p.reno} onChange={s('reno')} flag={fl('reno')} note={nt('reno')} placeholder="0"/>
+      <Field label="HOA Monthly $" tip="0 for SFH with no HOA" value={p.hoa_mo} onChange={s('hoa_mo')} flag={fl('hoa_mo')} note={nt('hoa_mo')} placeholder="0"/>
+      <Field label="Year Built" value={p.yr_built} onChange={s('yr_built')} flag={fl('yr_built')} note={nt('yr_built')} placeholder="2005"/>
+      <Field label="Sq Ft" value={p.sqft} onChange={s('sqft')} flag={fl('sqft')} note={nt('sqft')} placeholder="1800"/>
+      <Field label="Beds" type="number" value={p.beds} onChange={s('beds')} flag={fl('beds')} note={nt('beds')} placeholder="3"/>
+      <Field label="Baths" type="number" value={p.baths} onChange={s('baths')} flag={fl('baths')} note={nt('baths')} placeholder="2" step="0.5"/>
 
       <div className="sec-head">B — Financing</div>
-      <Field label="Down Payment %" tip="Enter 20 for 20%" value={p.dp_pct} onChange={s('dp_pct')} placeholder="20" step="0.5"/>
+      <Field label="Down Payment %" tip="Enter 20 for 20%" value={p.dp_pct} onChange={s('dp_pct')} flag={fl('dp_pct')} note={nt('dp_pct')} placeholder="20" step="0.5"/>
       <Field label="↳ Down Payment $" auto value={r ? af(r.dp) : '—'}/>
       <Field label="↳ Loan Amount $" auto value={r ? af(r.loan) : '—'}/>
-      <Field label="Interest Rate %" tip="Enter 7 for 7%. Investment property rate." value={p.ir_pct} onChange={s('ir_pct')} placeholder="7.0" step="0.125"/>
-      <Field label="Loan Term (yrs)" value={p.term} onChange={s('term')} placeholder="30"/>
+      <Field label="Interest Rate %" tip="Enter 7 for 7%. Investment property rate." value={p.ir_pct} onChange={s('ir_pct')} flag={fl('ir_pct')} note={nt('ir_pct')} placeholder="7.0" step="0.125"/>
+      <Field label="Loan Term (yrs)" value={p.term} onChange={s('term')} flag={fl('term')} note={nt('term')} placeholder="30"/>
       <Field label="↳ Monthly P&I $" auto value={r ? af(r.mp) : '—'}/>
       <Field label="↳ Annual P&I $" auto value={r ? af(r.ann_pmt) : '—'}/>
       <Field label="Upfront Cash $" tip="Down + Closing + Renovation" auto value={r ? af(r.tcash) : '—'}/>
 
       <div className="sec-head">C — Income</div>
-      <Field label="Monthly Rent $" tip="Market rent today — haircut Zillow Zestimate 5-8%" value={p.rent_mo} onChange={s('rent_mo')} placeholder="2800"/>
-      <Field label="Other Income $/mo" tip="Parking, storage, laundry, pet fees" value={p.other_mo} onChange={s('other_mo')} placeholder="0"/>
+      <Field label="Monthly Rent $" tip="Market rent today — haircut Zillow Zestimate 5-8%" value={p.rent_mo} onChange={s('rent_mo')} flag={fl('rent_mo')} note={nt('rent_mo')} placeholder="2800"/>
+      <Field label="Other Income $/mo" tip="Parking, storage, laundry, pet fees" value={p.other_mo} onChange={s('other_mo')} flag={fl('other_mo')} note={nt('other_mo')} placeholder="0"/>
       <Field label="↳ Gross Annual $" auto value={r ? af(r.gyr) : '—'}/>
-      <Field label="Vacancy %" tip="Enter 5 for 5% — PNW avg 4-5%" value={p.vac_pct} onChange={s('vac_pct')} placeholder="5" step="0.5"/>
+      <Field label="Vacancy %" tip="Enter 5 for 5% — PNW avg 4-5%" value={p.vac_pct} onChange={s('vac_pct')} flag={fl('vac_pct')} note={nt('vac_pct')} placeholder="5" step="0.5"/>
       <Field label="↳ EGI $" tip="Effective Gross Income after vacancy" auto value={r ? af(r.egi) : '—'}/>
 
       <div className="sec-head">D — Expenses (Annual)</div>
-      <Field label="Property Taxes $" tip="Get actual bill from county assessor — will jump ~20-40% post-purchase in WA" value={p.ptax} onChange={s('ptax')} placeholder="6500"/>
-      <Field label="Insurance $" tip="Landlord policy: ~$900 condo, $1,800 SFH under $700K" value={p.ins} onChange={s('ins')} placeholder="1800"/>
+      <Field label="Property Taxes $" tip="Get actual bill from county assessor — will jump ~20-40% post-purchase in WA" value={p.ptax} onChange={s('ptax')} flag={fl('ptax')} note={nt('ptax')} placeholder="6500"/>
+      <Field label="Insurance $" tip="Landlord policy: ~$900 condo, $1,800 SFH under $700K" value={p.ins} onChange={s('ins')} flag={fl('ins')} note={nt('ins')} placeholder="1800"/>
       <Field label="↳ HOA Annual $" auto value={r ? af(r.hoa_yr) : '—'}/>
-      <Field label="Mgmt %" tip="Enter 8 for 8% of EGI. Model at 8 even if self-managing — stress test." value={p.mgmt_pct} onChange={s('mgmt_pct')} placeholder="8" step="0.5"/>
-      <Field label="Repairs %" tip="Enter 1 for 1% of price/yr. 0.75 under 15yr, 1.0 for 15-25yr, 1.25 for 25yr+" value={p.rep_pct} onChange={s('rep_pct')} placeholder="1.0" step="0.25"/>
-      <Field label="CapEx %" tip="Enter 0.5 for 0.5%/yr. Condo 0.25, SFH under 15yr 0.5, 15-25yr 0.75, 25yr+ 1.0" value={p.capex_pct} onChange={s('capex_pct')} placeholder="0.5" step="0.25"/>
-      <Field label="Landscape/Utils $" tip="0 if tenant pays utilities" value={p.landscape} onChange={s('landscape')} placeholder="0"/>
-      <Field label="Other Exp $" value={p.other_exp} onChange={s('other_exp')} placeholder="0"/>
+      <Field label="Mgmt %" tip="Enter 8 for 8% of EGI. Model at 8 even if self-managing — stress test." value={p.mgmt_pct} onChange={s('mgmt_pct')} flag={fl('mgmt_pct')} note={nt('mgmt_pct')} placeholder="8" step="0.5"/>
+      <Field label="Repairs %" tip="Enter 1 for 1% of price/yr. 0.75 under 15yr, 1.0 for 15-25yr, 1.25 for 25yr+" value={p.rep_pct} onChange={s('rep_pct')} flag={fl('rep_pct')} note={nt('rep_pct')} placeholder="1.0" step="0.25"/>
+      <Field label="CapEx %" tip="Enter 0.5 for 0.5%/yr. Condo 0.25, SFH under 15yr 0.5, 15-25yr 0.75, 25yr+ 1.0" value={p.capex_pct} onChange={s('capex_pct')} flag={fl('capex_pct')} note={nt('capex_pct')} placeholder="0.5" step="0.25"/>
+      <Field label="Landscape/Utils $" tip="0 if tenant pays utilities" value={p.landscape} onChange={s('landscape')} flag={fl('landscape')} note={nt('landscape')} placeholder="0"/>
+      <Field label="Other Exp $" value={p.other_exp} onChange={s('other_exp')} flag={fl('other_exp')} note={nt('other_exp')} placeholder="0"/>
       <Field label="↳ Total OpEx $" auto value={r ? af(r.toe) : '—'}/>
       <Field label="↳ Expense Ratio" tip="50% rule of thumb" auto value={r ? ap(r.exp_r) : '—'}/>
 
       <div className="sec-head">F — Exit Assumptions</div>
-      <Field label="Appreciation %/yr" tip="PNW 10yr historical 4-5%. Enter 3.5 for 3.5%." value={p.appx_pct} onChange={s('appx_pct')} placeholder="3.5" step="0.5"/>
-      <Field label="Hold (years)" value={p.hold} onChange={s('hold')} placeholder="5"/>
-      <Field label="Selling Costs %" tip="Agent + title ~6%. Enter 6." value={p.sell_cost_pct} onChange={s('sell_cost_pct')} placeholder="6" step="0.5"/>
-      <Field label="Rent Growth %/yr" tip="PNW avg 3-5%/yr. Enter 3." value={p.rent_grow_pct} onChange={s('rent_grow_pct')} placeholder="3" step="0.5"/>
-      <Field label="Exit Cap Rate %" tip="PNW residential 4-6%. Lower = higher exit price." value={p.exit_cap_pct} onChange={s('exit_cap_pct')} placeholder="5" step="0.5"/>
+      <Field label="Appreciation %/yr" tip="PNW 10yr historical 4-5%. Enter 3.5 for 3.5%." value={p.appx_pct} onChange={s('appx_pct')} flag={fl('appx_pct')} note={nt('appx_pct')} placeholder="3.5" step="0.5"/>
+      <Field label="Hold (years)" value={p.hold} onChange={s('hold')} flag={fl('hold')} note={nt('hold')} placeholder="5"/>
+      <Field label="Selling Costs %" tip="Agent + title ~6%. Enter 6." value={p.sell_cost_pct} onChange={s('sell_cost_pct')} flag={fl('sell_cost_pct')} note={nt('sell_cost_pct')} placeholder="6" step="0.5"/>
+      <Field label="Rent Growth %/yr" tip="PNW avg 3-5%/yr. Enter 3." value={p.rent_grow_pct} onChange={s('rent_grow_pct')} flag={fl('rent_grow_pct')} note={nt('rent_grow_pct')} placeholder="3" step="0.5"/>
+      <Field label="Exit Cap Rate %" tip="PNW residential 4-6%. Lower = higher exit price." value={p.exit_cap_pct} onChange={s('exit_cap_pct')} flag={fl('exit_cap_pct')} note={nt('exit_cap_pct')} placeholder="5" step="0.5"/>
     </div>
   );
 }
 
 // ─── OVERVIEW TAB ────────────────────────────────────────────────────────────
+function GapNote({p}) {
+  const c = flagCounts(p);
+  const parts = [c.missing && `${c.missing} missing`, c.guessed && `${c.guessed} guessed`,
+                 c.defaulted && `${c.defaulted} defaulted`].filter(Boolean);
+  if (!parts.length) return null;
+  return <div className="gap-note">⚠ These results use inputs that weren't in the data: {parts.join(', ')}. Check the highlighted fields on the left.</div>;
+}
+
 function Overview({p, r}) {
   const cfcls = r.cf_mo>0?'pos':r.cf_mo>-800?'warn':'neg';
   const capcls= r.cap>=0.05?'pos':r.cap>=0.03?'warn':'neg';
@@ -499,6 +587,7 @@ function Overview({p, r}) {
   const dscrcls=r.dscr>=1.25?'pos':r.dscr>=1.0?'warn':'neg';
   return (
     <div>
+      <GapNote p={p}/>
       <div className="metrics-grid">
         <div className="metric">
           <div className="m-lbl">Monthly Cash Flow</div>
@@ -754,7 +843,7 @@ function App() {
   const applyScenario = s => {
     const next = s===scenario ? null : s;
     setScenario(next);
-    if (next) setProps(prev=>prev.map(p=>({...p,...SCENARIOS[next]})));
+    if (next) setProps(prev=>prev.map(p=>withoutFlags({...p,...SCENARIOS[next]}, Object.keys(SCENARIOS[next]))));
   };
 
   // Normalize any Claude research JSON shape → internal flat prop object
@@ -769,52 +858,81 @@ function App() {
     const f = d.section_f_exit    || {};
 
     // Name: prefer name_address, then name, then address
-    const name = d.name_address || d.name || d.address || d.property || `Property ${String.fromCharCode(65+seedIdx)}`;
+    const name = d.name_address || d.name || d.address || d.property || '';
 
     const flat = {
       name:           s(name),
-      type:           s(d.property_type || d.type || SEED[seedIdx].type),
+      type:           s(d.property_type || d.type),
       // Section A
       price:          s(a.purchase_price       ?? d.price            ?? d.purchase_price),
       arv:            s(a.arv                  ?? d.arv),
       closing:        s(a.closing_costs        ?? d.closing          ?? d.closing_costs),
-      reno:           s(a.initial_renovation   ?? d.reno             ?? d.renovation      ?? d.initial_renovation ?? 0),
-      hoa_mo:         s(a.hoa_monthly          ?? d.hoa_mo           ?? d.hoa_monthly     ?? 0),
+      reno:           s(a.initial_renovation   ?? d.reno             ?? d.renovation      ?? d.initial_renovation),
+      hoa_mo:         s(a.hoa_monthly          ?? d.hoa_mo           ?? d.hoa_monthly),
       yr_built:       s(a.year_built           ?? d.yr_built         ?? d.year_built),
       sqft:           s(a.sq_ft                ?? d.sqft             ?? d.sq_ft           ?? d.square_footage),
       beds:           s(a.beds                 ?? d.beds             ?? d.bedrooms),
       baths:          s(a.baths                ?? d.baths            ?? d.bathrooms),
-      // Section B — financing usually stays at defaults from SEED unless provided
-      dp_pct:         s(d.dp_pct               ?? d.down_payment_pct ?? SEED[seedIdx].dp_pct),
-      ir_pct:         s(d.ir_pct               ?? d.interest_rate    ?? SEED[seedIdx].ir_pct),
-      term:           s(d.term                 ?? d.loan_term        ?? SEED[seedIdx].term),
+      // Section B — financing falls back to DEFAULTS below unless provided
+      dp_pct:         s(d.dp_pct               ?? d.down_payment_pct),
+      ir_pct:         s(d.ir_pct               ?? d.interest_rate),
+      term:           s(d.term                 ?? d.loan_term),
       // Section C
       rent_mo:        s(c.monthly_gross_rent   ?? d.rent_mo          ?? d.monthly_rent    ?? d.monthly_gross_rent),
-      other_mo:       s(c.other_monthly_income ?? d.other_mo         ?? d.other_income    ?? 0),
+      other_mo:       s(c.other_monthly_income ?? d.other_mo         ?? d.other_income),
       // Section D
-      vac_pct:        s(e.vacancy_pct          ?? d.vac_pct          ?? d.vacancy_pct     ?? SEED[seedIdx].vac_pct),
+      vac_pct:        s(e.vacancy_pct          ?? d.vac_pct          ?? d.vacancy_pct),
       ptax:           s(e.property_taxes_annual?? d.ptax             ?? d.property_taxes),
       ins:            s(e.insurance_annual     ?? d.ins              ?? d.insurance),
-      mgmt_pct:       s(e.property_mgmt_pct   ?? d.mgmt_pct         ?? d.management_pct  ?? SEED[seedIdx].mgmt_pct),
-      rep_pct:        s(e.repairs_pct          ?? d.rep_pct          ?? d.repairs_pct     ?? SEED[seedIdx].rep_pct),
-      capex_pct:      s(e.capex_pct            ?? d.capex_pct        ?? SEED[seedIdx].capex_pct),
-      landscape:      s(e.landscaping_utilities_annual ?? d.landscape ?? d.landscaping    ?? 0),
-      other_exp:      s(e.other_expenses       ?? d.other_exp        ?? 0),
+      mgmt_pct:       s(e.property_mgmt_pct   ?? d.mgmt_pct         ?? d.management_pct),
+      rep_pct:        s(e.repairs_pct          ?? d.rep_pct          ?? d.repairs_pct),
+      capex_pct:      s(e.capex_pct            ?? d.capex_pct),
+      landscape:      s(e.landscaping_utilities_annual ?? d.landscape ?? d.landscaping),
+      other_exp:      s(e.other_expenses       ?? d.other_exp),
       // Section F
-      appx_pct:       s(f.appreciation_pct    ?? d.appx_pct         ?? d.appreciation_pct?? SEED[seedIdx].appx_pct),
-      hold:           s(f.hold_period         ?? d.hold             ?? d.hold_period      ?? SEED[seedIdx].hold),
-      sell_cost_pct:  s(f.selling_costs_pct   ?? d.sell_cost_pct    ?? d.selling_costs   ?? SEED[seedIdx].sell_cost_pct),
-      rent_grow_pct:  s(f.rent_growth_pct     ?? d.rent_grow_pct    ?? d.rent_growth     ?? SEED[seedIdx].rent_grow_pct),
-      exit_cap_pct:   s(f.exit_cap_rate_pct   ?? d.exit_cap_pct     ?? d.exit_cap_rate   ?? SEED[seedIdx].exit_cap_pct),
+      appx_pct:       s(f.appreciation_pct    ?? d.appx_pct         ?? d.appreciation_pct),
+      hold:           s(f.hold_period         ?? d.hold             ?? d.hold_period),
+      sell_cost_pct:  s(f.selling_costs_pct   ?? d.sell_cost_pct    ?? d.selling_costs),
+      rent_grow_pct:  s(f.rent_growth_pct     ?? d.rent_grow_pct    ?? d.rent_growth),
+      exit_cap_pct:   s(f.exit_cap_rate_pct   ?? d.exit_cap_pct     ?? d.exit_cap_rate),
     };
 
-    // Fill any empty strings with seed defaults so calc() has something to work with
-    const seed = SEED[seedIdx];
+    // Fill gaps so calc() has something to work with, and record how each gap was
+    // filled so the input panel can highlight it. Never borrow the sample properties' data.
+    const flags = {};
+    const empty = v => v === '' || v === 'null' || v === 'undefined';
     Object.keys(flat).forEach(k => {
-      if (flat[k] === '' || flat[k] === 'null' || flat[k] === 'undefined') {
-        flat[k] = seed[k] ?? '';
+      if (!empty(flat[k])) return;
+      if (k === 'name') {
+        flat.name = `Property ${String.fromCharCode(65+seedIdx)}`;
+        flags.name = {kind:'defaulted', text:'No name in the data'};
+      } else if (k in DEFAULTS) {
+        flat[k] = DEFAULTS[k];
+        flags[k] = {kind:'defaulted', text:`Not in the data. Using the standard assumption: ${DEFAULTS[k]}`};
+      } else {
+        flat[k] = '';
+        flags[k] = {kind:'missing', text:'Not in the data. Enter a value.'};
       }
     });
+    const price = parseFloat(flat.price);
+    const guess = (k, v, why) => {
+      if (flags[k]?.kind !== 'missing' || v == null) return;
+      flat[k] = String(Math.round(v));
+      flags[k] = {kind:'guessed', text:`Not in the data. Guessed: ${why}`};
+    };
+    if (price > 0) {
+      guess('closing', price*0.02, '2% of price (typical WA closing costs)');
+      guess('ptax', price*0.01, '1% of price. Get the real bill from the county assessor.');
+    }
+    const condo = /condo/i.test(flat.type);
+    guess('ins', condo ? 900 : 1800, condo ? '$900, typical condo landlord policy' : '$1,800, typical SFH landlord policy');
+    // Fields the research itself marked low confidence
+    (d._meta?.confidence_low || []).forEach(n => {
+      const k = FIELD_ALIAS[n] || n;
+      if (k in flat && !flags[k]) flags[k] = {kind:'low', text:'Research marked this value low confidence'};
+    });
+    delete flags.arv; // ARV isn't shown in the input panel or used by calc()
+    if (Object.keys(flags).length) flat._flags = flags;
 
     // Carry identity and research notes through untouched (calc() ignores them)
     if (d.id != null && d.id !== '') flat.id = String(d.id);
@@ -915,6 +1033,7 @@ function App() {
                 style={{borderBottom:`2px solid ${tab===i?COLORS[i]:'transparent'}`}}
                 onClick={()=>setTab(i)}>
                 {p.name||`Prop ${String.fromCharCode(65+i)}`}
+                {flagCounts(p).missing ? <span title="Has missing inputs" style={{color:'var(--red)',marginLeft:4}}>⚠</span> : null}
               </button>
             ))}
           </div>

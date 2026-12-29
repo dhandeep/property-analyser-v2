@@ -27,6 +27,21 @@ saved properties. The site only reads; properties are uploaded from your machine
 `infra/scripts/put-property.mjs`. Setup and deploy steps are in [`infra/README.md`](infra/README.md).
 The button only appears once `CLOUD_API` is set in `index.html`.
 
+### Gaps in loaded data
+Whichever way a property is loaded (paste, file or cloud), fields the data leaves out
+are never copied from the sample properties. Each one is filled and highlighted instead:
+
+| Badge | Meaning |
+|---|---|
+| **MISSING** (red) | No sensible default (price, rent, sq ft, beds, baths, year built). Left blank. |
+| **GUESS** (orange) | Estimated by a rule of thumb: closing = 2% of price, tax = 1% of price, insurance = $900 condo / $1,800 otherwise |
+| **DEFAULT** (yellow, dashed) | Standard assumption from `data/_template.json` (down payment, rate, vacancy, …) |
+| **LOW** (blue) | Present, but listed in `_meta.confidence_low` by the research |
+
+Hover a badge for details and any `_meta.notes` entry for that field. Editing the field,
+or picking a scenario that sets it, clears its badge. A panel above the inputs shows the
+counts and lists `_meta.red_flags`, and the Overview warns when results rely on filled-in values.
+
 ### Option D — Enter manually
 Fill in the blue input fields directly. Every field has a tooltip (hover the label).
 All % fields are plain numbers: enter `7` for 7%, not `0.07`.
