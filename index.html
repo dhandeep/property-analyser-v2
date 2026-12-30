@@ -5,14 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>RE Analyzer — PNW</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.development.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.development.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js" integrity="sha512-8Q6Y9XnTbOE+JNvjBQwJ2H8S+UV4uA6hiRykhdtIyDYZ2TprdNmWOUaKdGzOhyr4dCyk287OejbPvwl7lrfqrQ==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js" integrity="sha512-MOCpqoRoisCTwJ8vQQiciZv0qcpROCidek3GTFS6KTk2+y7munJIlKCVkFCYY+p3ErYFXCjmFjnfTTRSC1OHWQ==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js" integrity="sha512-ND11pbmp3M3Wldj90In1EUlHIt8T7O6FykizQ/yXrFjHtpX+D0SX+/IVeLjqAV91r/Lavq4BpWJIC0nUtw5Kvw==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 :root{
   --bg:#0F1923;--surface:#161F2B;--surface2:#1C2736;--border:#263040;
-  --text:#E4ECF4;--muted:#6B7E94;--accent:#00C9A7;--red:#FF4757;--yellow:#FFB800;
+  --text:#E4ECF4;--muted:#8496AB;--accent:#00C9A7;--red:#FF4757;--yellow:#FFB800;
   --mono:'JetBrains Mono',monospace;--sans:'Inter',sans-serif;--r:4px;
 }
 html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--sans);font-size:14px;line-height:1.5}
@@ -116,6 +116,12 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
 /* Chart */
 .chart-wrap{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:16px;margin-bottom:20px}
 .chart-lbl{font-size:10px;color:var(--muted);margin-bottom:12px}
+.cf-read{display:flex;flex-wrap:wrap;gap:2px 16px;font-size:11px;color:var(--muted);min-height:18px;margin-bottom:8px}
+.cf-read b{font-family:var(--mono);font-weight:600;color:var(--text)}
+.cf-plot{border-radius:var(--r);outline-offset:4px;touch-action:pan-y}
+.cf-plot:focus-visible{outline:2px solid var(--accent)}
+.cf-plot svg{display:block;width:100%}
+.ov-bar{display:flex;justify-content:flex-end;margin-bottom:12px}
 
 /* Pro forma table */
 .pf-scroll{overflow-x:auto;margin-bottom:20px}
@@ -164,7 +170,7 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
 .empty{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:60px 24px;text-align:center;gap:8px}
 .empty-icon{font-size:36px;opacity:.25}
 .empty-text{font-size:13px;color:var(--muted)}
-.empty-sub{font-size:11px;color:var(--muted);opacity:.6}
+.empty-sub{font-size:11px;color:var(--muted)}
 
 /* Research */
 .pill{display:inline-block;font-size:10px;font-weight:600;padding:2px 7px;border-radius:9px;white-space:nowrap;border:1px solid transparent}
@@ -241,6 +247,27 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
   .deal-grid{grid-template-columns:1fr}
   .val-row{grid-template-columns:1fr 1fr;gap:0 10px}
   .val-t{grid-column:1 / -1;grid-row:2;min-height:22px}
+}
+
+/* Printed summary: a separate page outside #root, so the app's scroll boxes can't clip it */
+.print-page{display:none}
+@page{size:letter;margin:.5in}
+@media print{
+  html:has(.print-page),html:has(.print-page) body{height:auto;background:#fff;color:#111}
+  html:has(.print-page) #root{display:none}
+  .print-page{display:block;font-size:11px;line-height:1.4;color:#111}
+  .print-page h1{font-size:19px;font-weight:600;line-height:1.25;overflow-wrap:anywhere}
+  .print-page h2{font-size:12px;font-weight:600;margin:13px 0 4px;padding-bottom:3px;border-bottom:1px solid #999;break-after:avoid}
+  .print-page p{margin-top:3px;overflow-wrap:anywhere}
+  .print-page .sub{font-size:9.5px;color:#555}
+  .print-page .alert{margin:8px 0 0;padding:6px 10px;font-size:12px;border:1.5px solid #B00020;background:none;color:#B00020}
+  .print-page .pp-note{margin-top:8px;padding:6px 10px;border:1px solid #999;border-radius:4px}
+  .pp-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:7px 20px}
+  .pp-grid>div{break-inside:avoid}
+  .pp-grid b{display:block;font-size:14px;font-weight:600}
+  .print-page ol{padding-left:24px}
+  .print-page ol.long{columns:2;column-gap:28px}
+  .print-page li{break-inside:avoid;overflow-wrap:anywhere;margin-bottom:2px}
 }
 </style>
 </head>
@@ -367,7 +394,7 @@ function calc(p) {
 }
 
 // ─── FORMAT ──────────────────────────────────────────────────────────────────
-const fd = v => v==null?'—':'$'+Math.round(v).toLocaleString();
+const fd = v => v==null||isNaN(v)?'—':(Math.round(v)<0?'-$':'$')+Math.abs(Math.round(v)).toLocaleString();
 const fp = v => v==null?'—':(v*100).toFixed(2)+'%';
 const fx = v => v==null?'—':v.toFixed(2)+'×';
 const fcls = (v, thresholds, inverse=false) => {
@@ -412,7 +439,8 @@ const loadMsg = (all) => {
     ? {ok:true, warn:true, msg:`Loaded the first ${SLOTS} of ${n}. Left out: ${all.slice(SLOTS).map(name).join(', ')}`}
     : {ok:true, msg:`Loaded ${n} propert${n===1?'y':'ies'}`};
 };
-const COLORS=['#00C9A7','#70AD47','#E7A320','#7030A0'];
+// One per slot, also used as text: 4.5:1 or more on --bg, and every pair stays apart for color-blind readers
+const COLORS=['#00C9A7','#5B8DEF','#E7A320','#D9609A'];
 
 // ─── DATA GAPS ───────────────────────────────────────────────────────────────
 // Standard assumptions used when a loaded property leaves a field out
@@ -702,7 +730,7 @@ function RentTab({p}) {
       <Link url={c.url}>{val(c.address)}</Link>, money(c.rent), rent?diffMoney(c.rent-rent):'—', bedBath(c), c.sqft==null?NF:c.sqft.toLocaleString(), val(c.days_listed), val(c.checked), c.note||''])}/> : <NotResearched/>}</Sec>
   </div>);
 }
-const diffMoney = d => d===0 ? 'same' : `${d>0?'+':'-'}$${Math.abs(Math.round(d)).toLocaleString()}`;
+const diffMoney = d => Math.round(d)===0 ? 'same' : `${d>0?'+':''}${fd(d)}`;
 
 const RISK = {flagged:['⚑ Flagged','bad',0], not_checked:['? Not checked','unk',1], clear:['✓ Clear','ok',2]};
 function RiskTab({p}) {
@@ -920,31 +948,66 @@ function CloudPicker({normalize, onLoad, onClose}) {
 }
 
 // ─── CHART ───────────────────────────────────────────────────────────────────
+// Round axis steps that always include zero
+const axisTicks = vs => {
+  const lo=Math.min(0,...vs), hi=Math.max(0,...vs), raw=Math.max((hi-lo)/3,100), mag=10**Math.floor(Math.log10(raw));
+  const step=[1,2,2.5,5,10].map(m=>m*mag).find(s=>s>=raw*0.999), a=Math.floor(lo/step), b=Math.max(Math.ceil(hi/step),a+1);
+  return Array.from({length:b-a+1},(_,i)=>(a+i)*step);
+};
+const axisMoney = v => {
+  const a=Math.abs(v), [n,u] = a>=1e6?[a/1e6,'M']:a>=1e3?[a/1e3,'k']:[a,''];
+  return `${v<0?'-':''}$${+n.toFixed(2)}${u}`;
+};
+// Two charts with their own scales, so big running totals don't flatten the yearly numbers
 function Chart({years}) {
+  const box=useRef(null), [W,setW]=useState(560), [at,setAt]=useState(null), [last,setLast]=useState(0);
+  React.useEffect(() => { // draw at real pixel width so labels keep their size
+    if (!box.current) return;
+    const o=new ResizeObserver(([e])=>setW(Math.max(240,Math.round(e.contentRect.width))));
+    o.observe(box.current); return () => o.disconnect();
+  }, [!years?.length]);
   if (!years?.length) return null;
-  const W=560,H=150,PL=52,PR=10,PT=8,PB=26;
-  const cfs=years.map(r=>r.cfy), cums=years.map(r=>r.cum);
-  const all=[...cfs,...cums];
-  const mn=Math.min(...all), mx=Math.max(...all), rng=mx-mn||1;
-  const xs=years.map((_,i)=>PL+(i/(years.length-1))*(W-PL-PR));
-  const yy=v=>PT+(1-(v-mn)/rng)*(H-PT-PB);
-  const zy=yy(0);
-  const pts=vs=>vs.map((v,i)=>`${xs[i]},${yy(v)}`).join(' ');
-  const ticks=[mn,0,mx].filter((v,i,a)=>a.indexOf(v)===i&&Math.abs(v)>rng*0.05);
+  const n=years.length, PL=54, PR=8, bw=(W-PL-PR)/n, cx=i=>PL+bw*(i+.5), last_i=Math.min(last,n-1);
+  const scale=(k,H,PB) => {
+    const ticks=axisTicks(years.map(r=>r[k])), lo=ticks[0], hi=ticks[ticks.length-1];
+    return {H, PB, ticks, y:v=>8+(hi-v)/(hi-lo)*(H-8-PB)};
+  };
+  const A=scale('cfy',140,8), C=scale('cum',140,24), cur=at==null?null:years[Math.min(at,n-1)];
+  const pick=i=>{ i=Math.max(0,Math.min(n-1,i)); setAt(i); setLast(i); };
+  const move=e=>{ const b=box.current.getBoundingClientRect(); pick(Math.floor(((e.clientX-b.left)*W/b.width-PL)/bw)); };
+  const key=e=>{
+    const to={ArrowRight:last_i+1,ArrowUp:last_i+1,ArrowLeft:last_i-1,ArrowDown:last_i-1,Home:0,End:n-1}[e.key];
+    if (to!=null) { e.preventDefault(); pick(to); }
+  };
+  const axis=s=><>
+    {cur&&<rect x={cx(at)-bw/2} y={0} width={bw} height={s.H-s.PB} fill="#E4ECF4" opacity={.07}/>}
+    {s.ticks.map(v=><g key={v}><line x1={PL} x2={W-PR} y1={s.y(v)} y2={s.y(v)} stroke={v===0?'#8496AB':'#263040'}/>
+      <text x={PL-6} y={s.y(v)+3.5} textAnchor="end" fontSize={10} fill={v===0?'#E4ECF4':'#8496AB'}>{axisMoney(v)}</text></g>)}</>;
+  const say=r=>`Year ${r.y}: cash flow ${fd(r.cfy)}, running total ${fd(r.cum)}`;
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} style={{width:'100%',height:H,display:'block'}}>
-      <line x1={PL} y1={zy} x2={W-PR} y2={zy} stroke="#263040" strokeWidth={1}/>
-      {[PT,H/2,H-PB].map(y=><line key={y} x1={PL} y1={y} x2={W-PR} y2={y} stroke="#1C2736" strokeWidth={1} strokeDasharray="3,3"/>)}
-      <polyline points={pts(cums)} fill="none" stroke="#4a5e72" strokeWidth={1.5} strokeDasharray="4,3"/>
-      <polyline points={pts(cfs)} fill="none" stroke="#00C9A7" strokeWidth={2}/>
-      {years.map((_,i)=><circle key={i} cx={xs[i]} cy={yy(cfs[i])} r={3} fill={cfs[i]>=0?'#00C9A7':'#FF4757'}/>)}
-      {ticks.map(v=><text key={v} x={PL-4} y={yy(v)+4} textAnchor="end" fontSize={9} fill="#6B7E94">${Math.round(v/1000)}k</text>)}
-      {years.map((_,i)=><text key={i} x={xs[i]} y={H-5} textAnchor="middle" fontSize={9} fill="#6B7E94">Y{i+1}</text>)}
-      <line x1={W-120} y1={10} x2={W-108} y2={10} stroke="#00C9A7" strokeWidth={2}/>
-      <text x={W-105} y={14} fontSize={9} fill="#6B7E94">Annual CF</text>
-      <line x1={W-120} y1={22} x2={W-108} y2={22} stroke="#4a5e72" strokeWidth={1.5} strokeDasharray="4,3"/>
-      <text x={W-105} y={26} fontSize={9} fill="#6B7E94">Cumulative</text>
-    </svg>
+    <div>
+      <div className="cf-read">{cur
+        ? <><span>Year {cur.y}</span><span>Cash flow <b>{fd(cur.cfy)}</b></span><span>Running total <b>{fd(cur.cum)}</b></span></>
+        : <span>Point at a year, or use the arrow keys, for exact amounts.</span>}</div>
+      <div ref={box} className="cf-plot" tabIndex={0} role="slider" aria-label="Cash flow by year" aria-valuemin={years[0].y} aria-valuemax={years[n-1].y}
+        aria-valuenow={years[last_i].y} aria-valuetext={say(years[last_i])}
+        onPointerMove={move} onPointerDown={move} onPointerLeave={e=>{ if (e.pointerType==='mouse' && document.activeElement!==box.current) setAt(null); }}
+        onKeyDown={key} onFocus={()=>setAt(a=>a??last_i)} onBlur={()=>setAt(null)}>
+        <div className="chart-lbl" style={{margin:0}}>Cash flow each year</div>
+        <svg viewBox={`0 0 ${W} ${A.H}`} height={A.H} aria-hidden="true">
+          {axis(A)}
+          {years.map((r,i)=>{ const w=Math.min(28,bw*.6), y0=A.y(0), y1=A.y(r.cfy);
+            return <rect key={i} x={cx(i)-w/2} y={Math.min(y0,y1)} width={w} height={Math.abs(y1-y0)} rx={Math.min(2,Math.abs(y1-y0)/2)} fill={r.cfy>=0?'#00C9A7':'#FF4757'}/>; })}
+        </svg>
+        <div className="chart-lbl" style={{margin:'10px 0 0'}}>Running total since purchase</div>
+        <svg viewBox={`0 0 ${W} ${C.H}`} height={C.H} aria-hidden="true">
+          {axis(C)}
+          <polyline points={years.map((r,i)=>`${cx(i)},${C.y(r.cum)}`).join(' ')} fill="none" stroke="#A9B8C7" strokeWidth={2} strokeLinejoin="round"/>
+          {years.map((r,i)=><circle key={i} cx={cx(i)} cy={C.y(r.cum)} r={cur===r?5:3.5} fill="#A9B8C7" stroke="#161F2B" strokeWidth={1.5}/>)}
+          {years.map((r,i)=><text key={i} x={cx(i)} y={C.H-6} textAnchor="middle" fontSize={10} fill={cur===r?'#E4ECF4':'#8496AB'}>Y{r.y}</text>)}
+        </svg>
+      </div>
+    </div>
   );
 }
 
@@ -1077,11 +1140,16 @@ const solve = (f, lo, hi) => {
 };
 const cfWith = (p, k) => v => calc({...p, [k]:String(v)})?.cf_mo;
 
-function WhatWorks({p, r}) {
-  const price=parseFloat(p.price), rent=parseFloat(p.rent_mo)||0, dp=parseFloat(p.dp_pct)||0, pos=r.cf_mo>=0;
-  const mp = solve(cfWith(p,'price'), 1, price*10);
-  const mr = solve(cfWith(p,'rent_mo'), 0, Math.max(rent,1000)*20);
-  const md = solve(cfWith(p,'dp_pct'), 0, 100);
+// Price, rent and down payment % that bring first-year cash flow to zero (null = none does)
+const breakEvens = p => ({
+  mp: solve(cfWith(p,'price'), 1, parseFloat(p.price)*10),
+  mr: solve(cfWith(p,'rent_mo'), 0, Math.max(parseFloat(p.rent_mo)||0,1000)*20),
+  md: solve(cfWith(p,'dp_pct'), 0, 100),
+});
+const downPct = (md, pos) => md==null ? (pos?'0%':'None') : `${(Math.ceil(md*10)/10).toFixed(1)}%`;
+
+function WhatWorks({p, r, be}) {
+  const price=parseFloat(p.price), rent=parseFloat(p.rent_mo)||0, dp=parseFloat(p.dp_pct)||0, pos=r.cf_mo>=0, {mp,mr,md}=be;
   const asks = (p.rent_comps||[]).map(c=>c.rent).filter(Number.isFinite), top = asks.length ? Math.max(...asks) : null;
   const gap = (v, now) => now ? `${v>=now?'+':'-'}${Math.abs((v-now)/now*100).toFixed(0)}%` : '';
   return (
@@ -1096,7 +1164,7 @@ function WhatWorks({p, r}) {
           <div className="m-val">{mr==null?'None':`${fd(mr)}/mo`}</div>
           <div className="m-sub">{mr==null?'No rent gets there':`${gap(mr,rent)}${rent?` from ${fd(rent)}`:''}`}{top!=null&&mr!=null&&<><br/>Highest rental found nearby: {fd(top)}</>}</div></div>
         <div className="metric"><div className="m-lbl">Lowest down payment</div>
-          <div className="m-val">{md==null?(pos?'0%':'None'):`${(Math.ceil(md*10)/10).toFixed(1)}%`}</div>
+          <div className="m-val">{downPct(md,pos)}</div>
           <div className="m-sub">{md==null?(pos?'Works with no money down':'Loses money even with no loan'):`${fd(price*md/100)}, instead of ${fd(price*dp/100)} (${dp}%)`}</div></div>
       </div>
     </div>
@@ -1183,13 +1251,72 @@ function GapNote({p}) {
   return <div className="gap-note">⚠ These results use inputs that weren't in the data: {parts.join(', ')}. Check the highlighted fields on the left.</div>;
 }
 
-function Overview({p, r}) {
+// ─── PRINT SUMMARY ───────────────────────────────────────────────────────────
+const INPUT_NAME = {name:'Name',type:'Type',price:'Price',arv:'After-repair value',closing:'Closing costs',reno:'Renovation',hoa_mo:'Monthly HOA',
+  yr_built:'Year built',sqft:'Square feet',beds:'Beds',baths:'Baths',dp_pct:'Down payment %',ir_pct:'Interest rate %',term:'Loan term',
+  rent_mo:'Monthly rent',other_mo:'Other monthly income',vac_pct:'Vacancy %',ptax:'Property taxes',ins:'Insurance',mgmt_pct:'Management %',
+  rep_pct:'Repairs %',capex_pct:'CapEx %',landscape:'Landscaping and utilities',other_exp:'Other expenses',appx_pct:'Appreciation %',
+  hold:'Hold years',sell_cost_pct:'Selling costs %',rent_grow_pct:'Rent growth %',exit_cap_pct:'Exit cap rate %'};
+const FLAG_TEXT = {missing:'not in the data', guessed:'guessed', defaulted:'standard assumption', low:'low confidence'};
+// Hidden on screen. Sits next to #root in <body>; the print styles hide everything else.
+function PrintSummary({p, r, be, scenario}) {
+  const [now, setNow] = useState(() => new Date());
+  React.useEffect(() => { // the page may have been open for days
+    const f = () => ReactDOM.flushSync(() => setNow(new Date()));
+    window.addEventListener('beforeprint', f); return () => window.removeEventListener('beforeprint', f);
+  }, []);
+  const s=statusOf(p), sc=SCENARIOS[scenario], pos=r.cf_mo>=0, has=k=>Number.isFinite(parseFloat(p[k]));
+  const flags = Array.isArray(p._meta?.red_flags) ? p._meta.red_flags : [];
+  const edits = Object.entries(p._orig||{}), due = p.tax?.past_due;
+  const list = kind => Object.entries(p._flags||{}).filter(([,f])=>f.kind===kind).map(([k])=>INPUT_NAME[k]||words(k)).join(', ');
+  const src = k => sc && k in sc ? `from the ${scenario} scenario` : p._orig?.[k] ? 'changed by you' : FLAG_TEXT[p._flags?.[k]?.kind];
+  const inp = (l, k, f, sub) => [l, has(k) ? f(parseFloat(p[k])) : 'Not entered', [has(k)&&sub, src(k)].filter(Boolean).join(', ')];
+  const pct = v => `${v}%`;
+  const named = (k, v) => { // "Price $950,000", "Vacancy 6%"
+    const n=INPUT_NAME[k]||words(k), m=['price','arv','closing','reno','hoa_mo','rent_mo','other_mo','ptax','ins','landscape','other_exp'].includes(k);
+    return [n.replace(/ %$/,''), v==null||v==='' ? 'blank' : / %$/.test(n) ? `${v}%` : m ? fd(parseFloat(v)) : String(v)];
+  };
+  const Grid = ({rows}) => <div className="pp-grid">{rows.map(([l,v,sub])=><div key={l}>{l}<b>{v}</b>{sub&&<div className="sub">{sub}</div>}</div>)}</div>;
+  return ReactDOM.createPortal(
+    <div className="print-page">
+      <h1>{p.name||'Unnamed property'}</h1>
+      <p>Status: {s ? STATUS[s.state]?.[0]||s.note||'unknown' : 'unknown'}
+        {s?.state==='sold' && <>{s.sold_price!=null&&` for ${fd(s.sold_price)}`}{s.sold_date&&` on ${s.sold_date}`}</>}
+        {s && (s.checked ? `, checked ${s.checked}` : ', check date not known')}. Printed {now.toLocaleDateString(undefined,{year:'numeric',month:'long',day:'numeric'})}.</p>
+      <PastDue p={p}/>
+      {(sc || edits.length>0 || list('missing') || list('guessed') || !has('rent_mo')) && <div className="pp-note">
+        {sc && <p><strong>{words(scenario)} scenario is on.</strong> It replaces these inputs: {Object.entries(sc).map(([k,v])=>named(k,v).join(' ')).join(', ')}.</p>}
+        {edits.length>0 && <p><strong>Changed by you since loading:</strong> {edits.map(([k,o])=>{ const [n,v]=named(k,o.v); return `${n} (was ${v})`; }).join(', ')}.</p>}
+        {list('missing') && <p><strong>Not in the data:</strong> {list('missing')}.</p>}
+        {list('guessed') && <p><strong>Guessed, not from the data:</strong> {list('guessed')}.</p>}
+        {!has('rent_mo') && <p><strong>No rent entered.</strong> The results below assume no rent.</p>}
+      </div>}
+      <h2>Key inputs</h2>
+      <Grid rows={[inp('Price','price',fd), inp('Down payment','dp_pct',pct,fd(r.dp)), inp('Interest rate','ir_pct',pct,`${parseFloat(p.term)||30}-year loan`),
+        inp('Monthly rent','rent_mo',fd), inp('Rent growth','rent_grow_pct',v=>`${v}% a year`), inp('Appreciation','appx_pct',v=>`${v}% a year`),
+        ['Hold', `${parseFloat(p.hold)||5} years`, parseFloat(p.hold)?src('hold'):'none entered, 5 assumed']]}/>
+      <h2>Key results</h2>
+      <Grid rows={[['Monthly cash flow',fd(r.cf_mo),'first year'], ['Cap rate',fp(r.cap)], ['Cash-on-cash return',r.tcash?fp(r.coc):'—',r.tcash?'first year':'no upfront cash'],
+        ['DSCR',r.ann_pmt?fx(r.dscr):'—',r.ann_pmt?'income ÷ loan payments':'no loan payments'], ['Total profit',fd(r.profit),'after sale at the end of the hold'], ['IRR',fp(r.irr),'yearly return over the hold']]}/>
+      <h2>Break-even: any one of these gives $0 monthly cash flow</h2>
+      <Grid rows={[['Highest price',be.mp==null?'None':fd(be.mp),be.mp==null?'no price gets there':''], ['Lowest rent',be.mr==null?'None':`${fd(be.mr)}/mo`,be.mr==null?'no rent gets there':''],
+        ['Lowest down payment',downPct(be.md,pos),be.md!=null?fd(parseFloat(p.price)*be.md/100):pos?'works with no money down':'loses money even with no loan']]}/>
+      {!(due>0) && <><h2>Unpaid property tax</h2><p>{!p.tax?'Not researched':due==null?'Not checked':'Paid up'}</p></>}
+      <h2>Red flags{flags.length?` (${flags.length})`:''}</h2>
+      {flags.length ? <ol className={flags.length>8?'long':''}>{flags.map((f,i)=><li key={i}>{String(f)}</li>)}</ol> : <p>{Array.isArray(p._meta?.red_flags)?'None listed':'Not researched'}</p>}
+    </div>, document.body);
+}
+
+function Overview({p, r, scenario}) {
+  const be = breakEvens(p);
   const cfcls = r.cf_mo>0?'pos':r.cf_mo>-800?'warn':'neg';
   const capcls= r.cap>=0.05?'pos':r.cap>=0.03?'warn':'neg';
   const coccls= r.coc>=0.08?'pos':r.coc>=0?'warn':'neg';
   const dscrcls=r.dscr>=1.25?'pos':r.dscr>=1.0?'warn':'neg';
   return (
     <div>
+      <div className="ov-bar"><button className="btn btn-ghost" onClick={()=>window.print()}>Print summary</button></div>
+      <PrintSummary p={p} r={r} be={be} scenario={scenario}/>
       <ResearchSummary p={p}/>
       <GapNote p={p}/>
       <div className="metrics-grid">
@@ -1235,12 +1362,12 @@ function Overview({p, r}) {
         </div>
       </div>
 
-      <WhatWorks p={p} r={r}/>
+      <WhatWorks p={p} r={r} be={be}/>
       <ValueCheck p={p}/>
       <GrowthCheck p={p} r={r}/>
 
       <div className="chart-wrap">
-        <div className="chart-lbl">10-Year Cash Flow — solid line: annual CF · dashed: cumulative</div>
+        <div className="chart-lbl">10-year cash flow. Each chart has its own scale.</div>
         <Chart years={r.years}/>
       </div>
 
@@ -1677,7 +1804,7 @@ function App() {
           </div>
           <div className="res-body">
             {view==='overview' && (r
-              ? <Overview p={shown[tab]} r={r}/>
+              ? <Overview p={shown[tab]} r={r} scenario={scenario}/>
               : <div className="empty"><div className="empty-icon">📊</div><div className="empty-text">Enter a purchase price to see results</div><div className="empty-sub">Or load a saved property, or paste research JSON</div>
                   {!props.some(p=>parseFloat(p.price)>0) && <button className="btn btn-ghost" style={{marginTop:8}} onClick={()=>{setProps(fillSlots(SAMPLES.map(p=>({...p}))));setTab(0);}}>Try sample properties</button>}</div>
             )}
