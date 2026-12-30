@@ -7,33 +7,42 @@ const { createHandler } = await import('../src/index.mjs');
 import { AuthError } from '../src/google-auth.mjs';
 import { toItem } from '../scripts/put-property.mjs';
 
-const ITEMS = {
-  'b-house': { id: 'b-house', name: 'B House', type: 'SFH', price: '500000', _meta: { red_flags: ['x'] } },
-  'a-condo': { id: 'a-condo', name: 'A Condo', type: 'Condo', price: '400000' },
-};
+// b-house has versions "2", "9" and "10": DynamoDB's byte order would call "9" the
+// highest; the API must pick "10". The price changes between versions.
+const ROWS = [
+  { id: 'b-house', version: '2',  name: 'B House', type: 'SFH', price: '480000' },
+  { id: 'b-house', version: '10', name: 'B House', type: 'SFH', price: '500000', _meta: { red_flags: ['x'] } },
+  { id: 'a-condo', version: '2026-12-30T18:05:12Z', name: 'A Condo', type: 'Condo', price: '400000' },
+  { id: 'b-house', version: '9',  name: 'B House (old)', type: 'SFH', price: '490000' },
+];
+const pick = (r, proj) => proj ? Object.fromEntries(Object.entries(r).filter(([k]) =>
+  proj.split(',').map(x => x.trim()).some(p => (p.startsWith('#') ? { '#v': 'version', '#n': 'name', '#t': 'type' }[p] : p) === k))) : r;
 
-// Fake DocumentClient: Scan returns items in two pages, Get looks up by id.
+// Fake DocumentClient. Scan and Query both return two pages to exercise pagination.
 function fakeDdb() {
   const calls = [];
+  const paged = (rows, input) => input.ExclusiveStartKey
+    ? { Items: rows.slice(1) }
+    : rows.length > 1 ? { Items: rows.slice(0, 1), LastEvaluatedKey: { id: rows[0].id, version: rows[0].version } } : { Items: rows };
   return {
     calls,
     async send(cmd) {
-      const name = cmd.constructor.name;
-      calls.push({ name, input: cmd.input });
-      if (name === 'ScanCommand') {
-        const all = Object.values(ITEMS).map(({ id, name, type, price }) => ({ id, name, type, price }));
-        return cmd.input.ExclusiveStartKey
-          ? { Items: all.slice(1) }
-          : { Items: all.slice(0, 1), LastEvaluatedKey: { id: all[0].id } };
+      const name = cmd.constructor.name, input = cmd.input;
+      calls.push({ name, input });
+      if (name === 'ScanCommand') return paged(ROWS.map(r => pick(r, input.ProjectionExpression)), input);
+      if (name === 'QueryCommand') {
+        const id = input.ExpressionAttributeValues[':id'];
+        return paged(ROWS.filter(r => r.id === id).map(r => pick(r, input.ProjectionExpression)), input);
       }
-      if (name === 'GetCommand') return { Item: ITEMS[cmd.input.Key.id] };
+      if (name === 'GetCommand') return { Item: ROWS.find(r => r.id === input.Key.id && r.version === input.Key.version) };
       throw new Error(`unexpected ${name}`);
     },
   };
 }
 
-const ev = (method, path, auth = 'Bearer good') => ({
+const ev = (method, path, auth = 'Bearer good', query) => ({
   rawPath: path,
+  queryStringParameters: query,
   requestContext: { http: { method } },
   headers: auth == null ? {} : { authorization: auth },
 });
@@ -79,22 +88,37 @@ test('only GET is allowed', async () => {
   assert.equal(ddb.calls.length, 0);
 });
 
-test('list follows pagination, returns summaries sorted by name', async () => {
+test('list: one entry per id, from its highest version, versions newest first', async () => {
   const { ddb, handler } = setup();
   const r = await handler(ev('GET', '/properties/'));
   assert.equal(r.statusCode, 200);
   assert.equal(r.headers['cache-control'], 'no-store');
-  assert.deepEqual(body(r).items.map(i => i.id), ['a-condo', 'b-house']);
-  assert.equal(body(r).items[1]._meta, undefined);
-  assert.equal(ddb.calls.length, 2);
+  assert.deepEqual(body(r).items, [
+    { id: 'a-condo', name: 'A Condo', type: 'Condo', price: '400000',
+      version: '2026-12-30T18:05:12Z', versions: ['2026-12-30T18:05:12Z'] },
+    { id: 'b-house', name: 'B House', type: 'SFH', price: '500000', version: '10', versions: ['10', '9', '2'] },
+  ]);
+  assert.ok(ddb.calls.length > 1, 'followed pagination');
   assert.equal(ddb.calls[0].input.TableName, 'property-analyser');
 });
 
-test('get returns the full item including _meta', async () => {
-  const { handler } = setup();
+test('get without a version returns the highest (numeric-aware), including _meta', async () => {
+  const { ddb, handler } = setup();
   const r = await handler(ev('GET', '/properties/b-house'));
   assert.equal(r.statusCode, 200);
-  assert.deepEqual(body(r), ITEMS['b-house']);
+  assert.deepEqual(body(r), ROWS[1]);
+  assert.deepEqual(ddb.calls.at(-1).input.Key, { id: 'b-house', version: '10' });
+});
+
+test('get with ?version returns that version', async () => {
+  const { handler } = setup();
+  const r = await handler(ev('GET', '/properties/b-house', undefined, { version: '9' }));
+  assert.equal(r.statusCode, 200);
+  assert.equal(body(r).name, 'B House (old)');
+  assert.equal((await handler(ev('GET', '/properties/b-house', undefined, { version: '3' }))).statusCode, 404);
+  for (const bad of ['', ' 1', '../x', 'a'.repeat(65), 'v1;drop']) {
+    assert.equal((await handler(ev('GET', '/properties/b-house', undefined, { version: bad }))).statusCode, 400, bad);
+  }
 });
 
 test('get: 404 for unknown id, 400 for bad id, 404 for unknown path', async () => {
@@ -104,7 +128,7 @@ test('get: 404 for unknown id, 400 for bad id, 404 for unknown path', async () =
   assert.equal((await handler(ev('GET', '/properties/Has%20Space'))).statusCode, 400);
   assert.equal((await handler(ev('GET', '/'))).statusCode, 404);
   assert.equal((await handler(ev('GET', '/properties/a/b'))).statusCode, 404);
-  assert.equal(ddb.calls.length, 1); // only the valid unknown id reached DynamoDB
+  assert.deepEqual(ddb.calls.map(c => c.name), ['QueryCommand']); // only the valid unknown id reached DynamoDB
 });
 
 test('DynamoDB errors become a generic 500', async () => {
@@ -123,9 +147,10 @@ test('DynamoDB errors become a generic 500', async () => {
 test('put-property: real data files validate and keep _meta', () => {
   for (const f of ['bothell-sfh-103rd', 'sixty-01-redmond-condo']) {
     const path = new URL(`../../data/${f}.json`, import.meta.url).pathname;
-    const { item, errors } = toItem(path, JSON.parse(readFileSync(path, 'utf8')));
+    const { item, errors } = toItem(path, JSON.parse(readFileSync(path, 'utf8')), '2026-12-30T18:05:12Z');
     assert.equal(errors, undefined, `${f}: ${errors}`);
     assert.equal(item.id, f);
+    assert.equal(item.version, '2026-12-30T18:05:12Z');
     assert.ok(item._meta?.red_flags?.length, `${f} keeps red flags`);
   }
 });
@@ -138,4 +163,13 @@ test('put-property: rejects numbers, unknown fields and bad file names', () => {
   assert.match(toItem('x.json', noRent).errors.join(), /missing field "rent_mo"/);
   assert.match(toItem('My House.json', ok).errors.join(), /not a valid id/);
   assert.match(toItem('x.json', [ok]).errors.join(), /one JSON object/);
+});
+
+test('put-property: version from the argument, else the file, and validated', () => {
+  const ok = JSON.parse(readFileSync(new URL('../../data/bothell-sfh-103rd.json', import.meta.url), 'utf8'));
+  assert.equal(toItem('x.json', ok, 'v3').item.version, 'v3');
+  assert.equal(toItem('x.json', { ...ok, version: '7' }).item.version, '7');
+  assert.equal(toItem('x.json', { ...ok, version: '7' }, 'v3').item.version, 'v3');
+  assert.match(toItem('x.json', ok).errors.join(), /version "" is not valid/);
+  assert.match(toItem('x.json', ok, 'has space').errors.join(), /is not valid/);
 });

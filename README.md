@@ -23,7 +23,8 @@ No build step. No backend. Open `index.html` in a browser.
 
 ### Option C — Load from cloud
 Click **☁ Load from cloud**, sign in with an allowed Google account, and tick up to 4
-saved properties. The site only reads; properties are uploaded from your machine with
+saved properties. Each one loads its latest version unless you pick another from its
+version dropdown. The site only reads; properties are uploaded from your machine with
 `infra/scripts/put-property.mjs`. Setup and deploy steps are in [`infra/README.md`](infra/README.md).
 The button only appears once `CLOUD_API` and `GOOGLE_CLIENT_ID` are set in `index.html`.
 
