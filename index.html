@@ -286,6 +286,7 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
   .phone-only{display:inline}
   .desk-only{display:none}
   .app-header{padding:4px 12px;gap:4px 8px;flex-wrap:wrap}
+  .logo-sub{display:none}
   .logo{font-size:12px;white-space:nowrap;margin-right:auto}
   .hdr-info{display:contents}
   .hdr-info .linkish{min-height:40px;padding:0 4px;font-size:12px}
@@ -619,9 +620,38 @@ async function cloudGet(path) {
   const res = await fetch(CLOUD_API.replace(/\/+$/, '') + path, { headers: { authorization: `Bearer ${auth.token}` } });
   if (res.status === 401) { auth = null; throw new NeedSignIn('Session expired. Sign in again.'); }
   if (res.status === 403) { const e = auth?.email; signOut(); throw new NeedSignIn(`${e || 'This account'} isn't allowed. Try another Google account.`); }
-  if (!res.ok) throw new Error(`Cloud error ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(`Cloud error ${res.status}`), {status:res.status});
   return res.json();
 }
+
+// ─── SHARE LINK ──────────────────────────────────────────────────────────────
+// #p=<id>~<version>&e0=<edits>&tab=1&view=compare&sc=base
+// Holds which properties to load and any edited inputs, never the research itself: opening
+// one needs an allowed Google account. The part after # is not sent to the web server.
+const VIEWS = ['overview','proforma','compare','price','comps','rent','risk','taxhoa','notes','versions'];
+const canShare = p => !!(p.id && p.version);
+const shareUrl = ({props, tab, view, scenario}) => {
+  const q = new URLSearchParams(), list = props.filter(canShare);
+  list.forEach((p,i) => {
+    q.append('p', `${p.id}~${p.version}`);
+    const ed = Object.keys(p._orig||{});
+    if (ed.length) q.set(`e${i}`, new URLSearchParams(ed.map(k=>[k, p[k]])).toString());
+  });
+  q.set('tab', Math.max(0, list.indexOf(props[tab]))); q.set('view', view);
+  if (scenario) q.set('sc', scenario);
+  return `${location.origin}${location.pathname}#${q}`;
+};
+// Links come from outside, so keep only known fields and values
+const readShare = hash => {
+  const q = new URLSearchParams(String(hash).replace(/^#/,'')), known = blank(0);
+  const items = q.getAll('p').slice(0,SLOTS).map((x,i) => {
+    const [id, version] = x.split('~');
+    return {id, version, edits:[...new URLSearchParams(q.get(`e${i}`)||'')].filter(([k,v]) => Object.hasOwn(known,k) && v.length<=200)};
+  }).filter(x=>x.id);
+  if (!items.length) return null;
+  return {items, tab: parseInt(q.get('tab'))||0, view: VIEWS.includes(q.get('view')) ? q.get('view') : 'overview',
+          scenario: Object.hasOwn(SCENARIOS, q.get('sc')||'') ? q.get('sc') : null};
+};
 
 // ─── RESEARCH (schema version 2) ─────────────────────────────────────────────
 // Every group is optional: a missing group is "Not researched", a null value is "Not found".
@@ -1671,6 +1701,61 @@ function Compare({props}) {
   </div>);
 }
 
+// Opens a share link: sign in, then load. Asks first if it would replace open properties.
+function ShareOpen({share, open, onLoad, onClose}) {
+  const [needAuth, setNeedAuth] = useState(!signedIn());
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+  const btnRef = useRef(null), live = useRef(true);
+  const n = share.items.length;
+  const load = async () => {
+    setBusy(true); setErr(null);
+    try {
+      const get = x => cloudGet(`/properties/${encodeURIComponent(x.id)}${x.version?`?version=${encodeURIComponent(x.version)}`:''}`)
+        .catch(e => { if (e.status===404 || e.status===400) return null; throw e; });
+      // The list only tells us about newer versions, so the link still opens without it
+      const [list, ...full] = await Promise.all([cloudGet('/properties').catch(e => { if (e instanceof NeedSignIn) throw e; return null; }), ...share.items.map(get)]);
+      if (!live.current) return;
+      if (!full.some(Boolean)) throw new Error(n===1 ? 'This property is no longer in the cloud.' : 'These properties are no longer in the cloud.');
+      onLoad(share, full, list?.items||[]);
+    } catch (e) {
+      if (!live.current) return;
+      if (e instanceof NeedSignIn) setNeedAuth(true);
+      setErr(e.message); setBusy(false);
+    }
+  };
+  const ready = () => { setNeedAuth(false); setErr(null); if (!open) load(); };
+  React.useEffect(() => {
+    live.current = true; gisCallback = ready;
+    if (signedIn()) ready();
+    return () => { live.current = false; gisCallback = null; };
+  }, []);
+  React.useEffect(() => {
+    if (!needAuth) return;
+    loadGis().then(id => {
+      if (btnRef.current) id.renderButton(btnRef.current, {theme:'filled_black', size:'medium', text:'signin_with'});
+      id.prompt();
+    }).catch(e => setErr(e.message));
+  }, [needAuth]);
+  return (
+    <div className="modal-bg">
+      <div className="modal" role="dialog" aria-modal="true" aria-label="Open shared link">
+        <div className="modal-head">Open shared link<button className="btn btn-ghost" aria-label="Close" onClick={onClose}>✕</button></div>
+        <div className="modal-body" style={{padding:16,fontSize:13,lineHeight:1.5}}>
+          <div>This link opens {n} propert{n===1?'y':'ies'}{share.items.some(x=>x.edits.length)?', with the sender\'s edited inputs':''}.</div>
+          {open>0 && <div className="gap-note" style={{margin:'12px 0 0'}}>It will replace the {open} propert{open===1?'y':'ies'} you have open, including any edits.</div>}
+          {needAuth && <div style={{marginTop:12}}>Sign in with a Google account that has access.<div ref={btnRef} style={{marginTop:10}}/></div>}
+          {err && <div className="status status-err" role="alert" style={{marginTop:12}}>{err}</div>}
+        </div>
+        <div className="modal-foot">
+          {!needAuth && <button className="btn btn-primary" disabled={busy} onClick={load}>{busy?'Loading…':err?'Try again':open?'Replace and open':'Open'}</button>}
+          <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ─── APP ─────────────────────────────────────────────────────────────────────
 // Tab text: the street part of an address
 const shortName = n => String(n||'').split(',')[0].trim();
@@ -1695,6 +1780,33 @@ function App() {
   const [loadStatus, setLoadStatus] = useState(null);
   const [cloudOpen, setCloudOpen] = useState(false);
   const fileInputRef = useRef(null);
+  const [share, setShare] = useState(() => readShare(location.hash));
+  React.useEffect(() => { // a link pasted into a tab that already has the site open
+    const f = () => { const x = readShare(location.hash); if (x) { setCloudOpen(false); setShare(x); } };
+    window.addEventListener('hashchange', f);
+    return () => window.removeEventListener('hashchange', f);
+  }, []);
+  // Drop the link from the address once used, so a reload keeps later edits
+  const closeShare = () => { setShare(null); history.replaceState(null, '', location.pathname + location.search); };
+  const openShare = (sh, full, list) => {
+    const got = sh.items.map((x,i) => ({x, d:full[i]})).filter(o=>o.d);
+    const next = got.map(({x,d},i) => x.edits.reduce((p,[k,v]) => editField(p,k,v), normalize(d,i)));
+    const at = got.findIndex(o => o.x===sh.items[sh.tab]);
+    setProps(fillSlots(next)); setTab(Math.max(0,at)); setView(sh.view); setScenario(sh.scenario);
+    setPane('results'); setStatus(null); closeShare();
+    const gone = sh.items.filter((x,i)=>!full[i]).map(x=>x.id);
+    const newer = next.filter(p => { const v = list.find(l=>l.id===p.id)?.versions?.[0]; return v && v!==p.version; }).map(p=>shortName(p.name));
+    const notes = [gone.length && `Not found: ${gone.join(', ')}`, newer.length && `Newer data exists for ${newer.join(', ')}`].filter(Boolean);
+    setLoadStatus({ok:true, warn:notes.length>0, msg:[`Opened ${next.length} from the link`, ...notes].join('. ')});
+    if (!notes.length) setTimeout(()=>setLoadStatus(x=>x?.warn?x:null), 3000);
+  };
+  const copyLink = async () => {
+    const url = shareUrl({props, tab, view, scenario});
+    const out = props.filter(p=>parseFloat(p.price)>0 && !canShare(p)).map(p=>shortName(p.name));
+    try { await navigator.clipboard.writeText(url); } catch { window.prompt('Copy this link', url); return; }
+    setLoadStatus(out.length ? {ok:true, warn:true, msg:`Link copied. Left out, not in the cloud: ${out.join(', ')}`} : {ok:true, msg:'Link copied. Opening it needs an allowed account.'});
+    if (!out.length) setTimeout(()=>setLoadStatus(x=>x?.warn?x:null), 4000);
+  };
 
   // Load one or more .json files from data/ folder
   const handleFileLoad = (e) => {
@@ -1907,6 +2019,10 @@ function App() {
             <button className="btn btn-ghost" title="Load up to 4 saved properties from the cloud"
               onClick={()=>setCloudOpen(true)}>☁ <span className="desk-only">Load from cloud</span><span className="phone-only">Cloud</span></button>
           )}
+          {CLOUD_API && GOOGLE_CLIENT_ID && props.some(canShare) && (
+            <button className="btn btn-ghost" aria-label="Copy link" title="Copy a link to these properties, with your edits. Only allowed accounts can open it."
+              onClick={copyLink}>🔗<span className="desk-only"> Copy link</span></button>
+          )}
           <input
             ref={fileInputRef}
             type="file"
@@ -1987,6 +2103,7 @@ function App() {
           <button key={id} className={pane===id?'active':''} aria-pressed={pane===id} onClick={()=>setPane(id)}>{lbl}</button>
         ))}
       </div>
+      {share && <ShareOpen key={JSON.stringify(share)} share={share} open={loaded} onLoad={openShare} onClose={closeShare}/>}
       {cloudOpen && <CloudPicker normalize={normalize} onLoad={loadFromCloud} onClose={()=>setCloudOpen(false)}/>}
     </div>
   );
