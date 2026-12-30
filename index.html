@@ -321,6 +321,15 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
   .wi-field{width:calc(50% - 6px)}
 }
 
+/* Tax and sale */
+.taxnote p{font-size:13px;line-height:1.5;margin-bottom:8px}
+.taxnote b{font-family:var(--mono)}
+.taxnote .pos,.exit-cell .pos{color:var(--accent)}
+.exit-cell .neg{color:var(--red)}
+.exit-cell .sub{font-size:11px;color:#A9B8C7;margin-top:2px}
+.tax-pick{width:auto;max-width:100%}
+.tax-pick select{max-width:100%;text-align:left;font-family:var(--sans)}
+
 /* Land, size and comps */
 .pill.mis{margin-top:4px}
 .whole.wide .r-table{min-width:1180px}
@@ -788,7 +797,7 @@ async function cloudGet(path) {
 // #p=<id>~<version>&e0=<edits>&tab=1&view=compare&sc=base
 // Holds which properties to load and any edited inputs, never the research itself: opening
 // one needs an allowed Google account. The part after # is not sent to the web server.
-const VIEWS = ['overview','proforma','whatif','compare','check','price','comps','land','rent','risk','taxhoa','notes','versions'];
+const VIEWS = ['overview','proforma','whatif','aftertax','compare','check','price','comps','land','rent','risk','taxhoa','notes','versions'];
 const canShare = p => !!(p.id && p.version);
 const shareUrl = ({props, tab, view, scenario}) => {
   const q = new URLSearchParams(), list = props.filter(canShare);
@@ -2052,7 +2061,169 @@ function Metrics({p, r}) {
 }
 
 // p has the scenario applied; own is the same property without it
-function Overview({p, own, r, scenario}) {
+// ─── AFTER-TAX ESTIMATE ──────────────────────────────────────────────────────
+// Rough US federal estimate, a layer on top of calc(): it never changes calc() or its results.
+// Flat rates, no state tax. The person's answers stay in this browser: never in share links or print.
+const TAX_KEY = 'pa_tax_v1';
+const BLD_GUESS = 70; // % of the price, when the county split isn't known
+const TAX_DEF = {income:'', filing:'joint', ord:'24', cg:'15', use:'income', bld:{}};
+const TAX_USE = {income:'Based on my income', none:'Not until I sell', pro:'All of it: real estate professional', str:'All of it: short-term rental I help run'};
+const readTax = () => {
+  try {
+    const t=JSON.parse(localStorage.getItem(TAX_KEY)), s=k=>typeof t?.[k]==='string' ? t[k] : TAX_DEF[k];
+    return {income:s('income'), filing:t?.filing==='single'?'single':'joint', ord:s('ord'), cg:s('cg'), use:Object.hasOwn(TAX_USE,t?.use)?t.use:'income',
+            bld:plain(t?.bld) ? Object.fromEntries(Object.entries(t.bld).filter(([,v])=>typeof v==='string')) : {}};
+  } catch { return TAX_DEF; }
+};
+const writeTax = t => { try { localStorage.setItem(TAX_KEY, JSON.stringify(t)); } catch {} };
+const bldKey = p => p.id || p.name || 'unnamed';
+// County land and building values are only used as a ratio here, which is the usual way to split a price
+const countyShare = p => { const l=group(p,'land'), a=numOr(l?.county_land_value), b=numOr(l?.county_building_value); return a!=null&&b!=null&&a>=0&&b>0 ? Math.round(b/(a+b)*100) : null; };
+const pctIn = (s, max) => { const v=typedNum(s); return v!=null && v>=0 && v<=max ? v : null; };
+const taxSetup = (p, t) => {
+  const own=t.bld[bldKey(p)], county=countyShare(p), inc=typedNum(t.income);
+  return {W: inc!=null&&inc>=0 ? inc : null, ord:pctIn(t.ord,60), cg:pctIn(t.cg,60), use:t.use, thr:t.filing==='single'?200000:250000,
+          bld: own!=null ? pctIn(own,100) : county ?? BLD_GUESS, bldFrom: own!=null ? 'yours' : county!=null ? 'county' : 'guess'};
+};
+const taxReady = s => s.ord!=null && s.cg!=null && s.bld!=null;
+// Tax for one year. net = the home's taxable result counted this year, dep and gain = the two parts of a sale gain,
+// stock = other long-term gains. W null = income not given: assume it is enough to use every loss, and skip the 3.8% tax.
+const yearTax = (s, {net=0, dep=0, gain=0, stock=0}={}) => {
+  const o=s.ord/100, g=s.cg/100;
+  if (s.W==null) return net*o + dep*Math.min(o,0.25) + (gain+stock)*g;
+  const short=Math.max(0,-(s.W+net)), depLeft=Math.max(0,dep-short), rest=Math.max(0,gain+stock-Math.max(0,short-dep)); // losses use up income first, then gains
+  const invest = stock + (s.use==='pro'||s.use==='str' ? 0 : net+dep+gain);
+  return Math.max(0,s.W+net)*o + depLeft*Math.min(o,0.25) + rest*g + 0.038*Math.max(0,Math.min(invest, s.W+net+dep+gain+stock-s.thr));
+};
+// Loss that can be used against other income in a year the home isn't sold
+const lossRoom = s => s.use==='none' ? 0 : s.use==='income' ? (s.W==null ? 0 : Math.min(s.W, Math.max(0,Math.min(25000, 25000-(s.W-100000)/2)))) : s.W ?? Infinity;
+// Years 1 to n of renting it out
+const taxYears = (p, r, s, n) => {
+  const f=k=>parseFloat(p[k])||0, term=f('term')||30, life=s.use==='str'?39:27.5, bal=y=>y<=0 ? r.loan : loanBal(f('ir_pct'),term,y,r.mp);
+  const cost=f('price')+f('closing')+f('reno'), base=(f('price')+f('closing'))*s.bld/100+f('reno');
+  const cfs=yearlyCf({...p,hold:String(n)}, r);
+  let held=0, depAll=0, big=0, cum=0;
+  return cfs.map((cf,i) => {
+    const y=i+1, pi=y<=term?r.ann_pmt:0, noi=cf+pi, cap=r.cpx_c*Math.pow(1+f('appx_pct')/100,i); // big replacements add to cost, not to this year's deductions
+    const int=pi ? Math.max(0,pi-(bal(y-1)-bal(y))) : 0, dep=base/life*Math.max(0,Math.min(1,life-i)), res=noi+cap-int-dep;
+    const start=held, net=res-held, used=net<0 ? Math.min(-net,lossRoom(s)) : 0;
+    held = net<0 ? -net-used : 0; depAll+=dep; big+=cap; cum+=cf;
+    const tax=yearTax(s,{net:net<0?-used:net})-yearTax(s);
+    return {y, cf, noi, cap, int, dep, res, start, used, held, tax, after:cf-tax, depAll, basis:cost+big-depAll, cum, bal:bal(y)};
+  });
+};
+// Sell at the end of year y. A full sale releases every held loss.
+const taxSale = (p, r, s, rows, y, price, stock=0) => {
+  const f=k=>parseFloat(p[k])||0, x=rows[y-1], sale=price ?? f('price')*Math.pow(1+f('appx_pct')/100,y), net=sale*(1-f('sell_cost_pct')/100);
+  const g=net-x.basis, short=y<=1, dep=short?0:Math.max(0,Math.min(g,x.depAll)), gain=short?0:Math.max(0,g-dep), plainPart=short?g:Math.min(0,g); // a loss, or a gain within a year, counts as normal income
+  const none=yearTax(s), only=yearTax(s,{net:plainPart,dep,gain})-none, all={net:plainPart+x.res-x.start,dep,gain}, tax=yearTax(s,all)-none;
+  const equity=net-x.bal, before=equity+x.cum-r.tcash, past=rows.slice(0,y-1).reduce((a,b)=>a+b.tax,0);
+  const flow=rows.slice(0,y).map((b,i)=>i===y-1 ? b.cf+equity-tax : b.after);
+  return {y, sale, net, basis:x.basis, g, dep, gain, short, only, release:x.start-x.res, relTax:tax-only, tax, equity, cash:equity-tax,
+          before, after:before-past-tax, past, irr:irr([-r.tcash,...flow]), irrBefore:irr([-r.tcash,...rows.slice(0,y).map((b,i)=>i===y-1?b.cf+equity:b.cf)]),
+          stockAlone:yearTax(s,{stock})-none, stockHere:yearTax(s,{...all,stock})-none-tax};
+};
+const roughly = v => fd(Math.round(v/100)*100); // an estimate: nearest $100
+// The one tax note on Overview
+function TaxNote({p, r, tax, onOpen}) {
+  const s=taxSetup(p,tax);
+  if (spoiled(p) || !given(p.rent_mo) || !taxReady(s)) return null;
+  const x=taxYears(p,r,s,1)[0], loss=-x.res, worth=loss*s.ord/100, now=-x.tax, later=x.held*s.ord/100, unsure=s.W==null&&s.use==='income';
+  const mo=v=>fd(Math.abs(v)/12);
+  return (
+    <div className="r-sec taxnote">
+      <div className="section-title">Tax effect, first year (rough)</div>
+      {x.res>=0 ? <p>{x.tax>=50 ? <>You'd owe about <b>{roughly(x.tax)}</b> in tax on this home's profit.</> : 'Almost no tax either way.'}</p>
+        : unsure ? <p>On paper this home loses about {roughly(loss)}. That could save about <b>{roughly(worth)}</b> in tax. Your income decides if you get it each year or only when you sell.</p>
+        : now>=50 ? <p>Saves about <b className="pos">{roughly(now)}</b> in tax. After tax, the home {x.after<0 ? `costs about ${mo(x.after)} a month instead of ${mo(x.cf)}` : `leaves about ${mo(x.after)} a month`}.{later>=50 && <> Another {roughly(later)} waits until you sell.</>}</p>
+        : <p>No tax saved now. A loss worth about <b>{roughly(later)}</b> in tax is held until you sell.</p>}
+      <button className="btn btn-ghost" onClick={onOpen}>{unsure ? 'Add your income' : 'See tax and sale'}</button>
+    </div>
+  );
+}
+function TaxPick({label, value, options, onChange}) {
+  const id=React.useId();
+  return <div className="wi-field tax-pick"><label htmlFor={id}>{label}</label>
+    <select id={id} className="field-inp" value={value} onChange={e=>onChange(e.target.value)}>{Object.entries(options).map(([k,l])=><option key={k} value={k}>{l}</option>)}</select></div>;
+}
+const taxStart = p => Math.max(1, Math.min(MAX_HOLD, Math.floor(holdOf(p))||1));
+function AfterTax({p, r, tax, setTax, scenario}) {
+  const [year, setYear] = useState(()=>String(taxStart(p)));
+  const [price, setPrice] = useState('');
+  const [stock, setStock] = useState('');
+  const s=taxSetup(p,tax), set=(k,v)=>setTax({...tax,[k]:v}), key=bldKey(p);
+  const yv=typedNum(year), yOk=Number.isInteger(yv)&&yv>=1&&yv<=MAX_HOLD, y=yOk?yv:taxStart(p);
+  const pv=typedNum(price), pOk=price.trim()===''||pv>0, sv=typedNum(stock), sOk=stock.trim()===''||sv>=0, ok=taxReady(s);
+  const n=Math.max(30,y), blocked=spoiled(p);
+  const rows=useMemo(()=>ok&&!blocked ? taxYears(p,r,s,n) : null, [p,r,tax,n]);
+  if (blocked) return <InputWarnings p={p}/>;
+  const incBad=tax.income.trim()!==''&&s.W==null, x=rows&&taxSale(p,r,s,rows,y,pOk&&pv>0?pv:undefined,sOk&&sv>0?sv:0);
+  const room=lossRoom(s), usedAll=rows?rows.slice(0,y-1).reduce((a,b)=>a-b.tax,0):0;
+  const use = s.use==='none' ? 'Losses are held until you sell.' : s.use==='pro' ? 'You need 750+ hours a year in real estate, more than half your working time, and a real role in this rental.'
+    : s.use==='str' ? 'You need average stays of 7 days or less and a real role in running it. The rent input should be your short-term income.'
+    : s.W==null ? 'Income not entered, so losses are held until you sell.' : room>0 ? `At this income you can use up to ${fd(room)} of loss a year, if you help manage the rental.` : 'At this income, losses are held until you sell.';
+  const years=[...new Set([2,5,7,10,15,20,30,y])].sort((a,b)=>a-b);
+  const Row=({l,v,sub,b,c})=><tr className={b?'tot':undefined}><td>{l}{sub&&<div className="sub">{sub}</div>}</td><td className={c||''}>{v}</td></tr>;
+  const cost=v=>v>=0?fd(-v):`+${fd(-v)}`; // tax as money out; a saving is money in
+  return (<div>
+    <div className="r-note">A rough US federal estimate to discuss with a tax adviser. Your answers stay in this browser.{scenario && <> Using the {words(scenario)} scenario.</>}</div>
+    <InputWarnings p={p}/>
+    <Sec t="Your tax details">
+      <div className="wi-row">
+        <WiField label="Yearly income" unit="$" value={tax.income} error={incBad} onChange={v=>set('income',v)}/>
+        <TaxPick label="Filing" value={tax.filing} options={{joint:'Married, joint',single:'Single'}} onChange={v=>set('filing',v)}/>
+        <WiField label="Tax on income" unit="%" value={tax.ord} error={s.ord==null} onChange={v=>set('ord',v)}/>
+        <WiField label="Tax on long-term gains" unit="%" value={tax.cg} error={s.cg==null} onChange={v=>set('cg',v)}/>
+        <WiField label="Building share of price" unit="%" value={tax.bld[key] ?? String(s.bld)} error={s.bld==null} onChange={v=>set('bld',{...tax.bld,[key]:v})}/>
+        <TaxPick label="Can you use losses each year?" value={tax.use} options={TAX_USE} onChange={v=>set('use',v)}/>
+      </div>
+      <div className="r-note">{incBad ? <span className="neg">Enter your income as $0 or more. </span> : ''}{use} {s.bldFrom==='county' ? 'Building share is from the county values.' : s.bldFrom==='guess' ? `Building share is a guess: check the county's land and building values.` : ''}</div>
+    </Sec>
+    {!x ? <div className="gap-note">Enter tax rates of 0 to 60% and a building share of 0 to 100%.</div> : <>
+    <Sec t="If you sell">
+      <div className="wi-row">
+        <WiField label="Sell after" unit="years" value={year} error={!yOk} onChange={setYear}/>
+        <WiField label="Sale price" unit="$, blank = model" value={price} error={!pOk} onChange={setPrice}/>
+        {(!yOk||!pOk) && <span className="wi-msg" role="status"><span className="neg">{!yOk?`Enter a whole year from 1 to ${MAX_HOLD}`:'Enter a price above $0'}</span></span>}
+      </div>
+      <div className="exit-grid">
+        <div className="exit-cell"><div className="e-lbl">Cash in hand after the sale</div><div className={`e-val${x.cash<0?' neg':''}`}>{fd(x.cash)}</div></div>
+        <div className="exit-cell"><div className="e-lbl">{x.tax<0?'Tax saved in the sale year':'Tax in the sale year'}</div><div className="e-val">{fd(Math.abs(x.tax))}</div></div>
+        <div className="exit-cell"><div className="e-lbl">Total profit after tax</div><div className={`e-val ${tone(x.after)}`}>{fd(x.after)}</div><div className="sub">{fd(x.before)} before tax</div></div>
+        <div className="exit-cell"><div className="e-lbl">IRR after tax</div><div className={`e-val ${irrTone(x.irr)}`}>{fp(x.irr)}</div><div className="sub">{fp(x.irrBefore)} before tax</div></div>
+      </div>
+      <details className="county"><summary>How the sale adds up</summary><div className="vals"><table className="r-table num"><tbody>
+        <Row l="Sale price" v={fd(x.sale)}/>
+        <Row l="Selling costs" v={fd(x.net-x.sale)}/>
+        <Row l="Loan paid off" v={fd(-rows[y-1].bal)}/>
+        <Row b l="Cash before tax" v={fd(x.equity)}/>
+        <Row l="Tax on the sale itself" v={cost(x.only)} sub={x.g<0?`Sold for ${fd(-x.g)} less than your cost for tax`:x.short?`${fd(x.g)} gain, taxed as normal income because it was held a year or less`:`${fd(x.dep)} of gain from depreciation, ${fd(x.gain)} from the price`}/>
+        <Row l={x.release>=0?'Held losses released':"This year's rental profit"} v={cost(x.relTax)} sub={`${fd(Math.abs(x.release))}${x.release>=0?", including this year's":' taxed as income'}`}/>
+        <Row b l="Cash in hand after the sale" v={fd(x.cash)}/>
+        {y>1 && <Row l={usedAll>=0?'Tax already saved in earlier years':'Tax already paid in earlier years'} v={fd(usedAll)} sub="Not in the cash above, but counted in total profit"/>}
+      </tbody></table></div></details>
+    </Sec>
+    <Sec t="Compare sale years">
+      <div className="pf-scroll"><table className="r-table num wi-table"><thead><tr><th>Sell after</th><th>Profit after tax</th><th>IRR after tax</th><th>Cash in hand</th><th>Tax in sale year</th><th>Profit before tax</th></tr></thead>
+        <tbody>{years.map(k=>{ const z=taxSale(p,r,s,rows,k); return <tr key={k} className={k===y?'mine':undefined}><td>{yrs(k)}</td><td className={tone(z.after)}>{fd(z.after)}</td><td className={irrTone(z.irr)}>{fp(z.irr)}</td><td>{fd(z.cash)}</td><td>{cost(z.tax)}</td><td>{fd(z.before)}</td></tr>; })}</tbody></table></div>
+      <div className="r-note">Every row uses the model's sale price. A + means the sale year saves tax.</div>
+    </Sec>
+    <Sec t="Selling stocks in the same year">
+      <div className="wi-row"><WiField label="Long-term stock gain" unit="$" value={stock} error={!sOk} onChange={setStock}/></div>
+      <div className="r-note">{!sOk ? <span className="neg">Enter a gain of $0 or more.</span> : !(sv>0) ? 'Enter a gain to see its tax with and without this home sale.'
+        : s.W==null ? 'Enter your income above to compare.'
+        : <>Tax on the stock gain: <b>{fd(x.stockHere)}</b> in the year you sell this home, <b>{fd(x.stockAlone)}</b> in a year without the sale. {Math.abs(x.stockHere-x.stockAlone)<50 ? 'No real difference: the released losses are already used against your other income.' : x.stockHere<x.stockAlone ? 'Selling both together saves tax.' : 'Selling both together costs more, because it pushes more of your gains into the 3.8% investment tax.'}</>}</div>
+    </Sec>
+    <details className="county"><summary>Year by year while you rent it out</summary>
+      <div className="pf-scroll"><table className="r-table num wi-table"><thead><tr><th>Year</th><th>NOI</th><th>Interest</th><th>Depreciation</th><th>Taxable result</th><th>Tax saved or owed</th><th>Loss held</th><th>Cash flow after tax</th></tr></thead>
+        <tbody>{rows.slice(0,Math.max(10,y)).map(b=><tr key={b.y} className={b.y===y?'mine':undefined}><td>{b.y}</td><td>{fd(b.noi)}</td><td>{fd(-b.int)}</td><td>{fd(-b.dep)}</td><td>{fd(b.res)}</td><td className={tone(-b.tax)}>{cost(b.tax)}</td><td>{fd(b.held)}</td><td className={tone(b.after)}>{fd(b.after)}</td></tr>)}</tbody></table></div>
+      <div className="r-note">If the home is not sold that year. Taxable result also adds back money set aside for big replacements, which counts toward your cost instead.</div></details>
+    <details className="county"><summary>What this leaves out</summary>
+      <div className="r-note">It uses your two tax rates for every dollar, so very large losses or gains will be off. It adds the 3.8% investment tax only when income is entered. It counts a full first year of depreciation and treats all closing costs as part of the cost. It leaves out state tax, faster depreciation, the rental income deduction (QBI), married filing separately, 1031 exchanges and limits on very large losses. Held losses are released only by a full sale to someone unrelated to you.</div></details></>}
+  </div>);
+}
+
+function Overview({p, own, r, scenario, tax, onTax}) {
   const be = breakEvens(p);
   return (
     <div>
@@ -2065,6 +2236,7 @@ function Overview({p, own, r, scenario}) {
       <InputWarnings p={p}/>
       <Metrics p={p} r={r}/>
       <MonthlyMoney p={p} r={r}/>
+      <TaxNote p={p} r={r} tax={tax} onOpen={onTax}/>
 
       <WhatWorks p={p} r={r} be={be}/>
       <ValueCheck p={p}/>
@@ -2543,6 +2715,8 @@ function ShareOpen({share, open, back, onLoad, onClose}) {
 const shortName = n => String(n||'').split(',')[0].trim();
 
 function App() {
+  const [tax, setTaxState] = useState(readTax);
+  const setTax = t => { setTaxState(t); writeTax(t); };
   const [start] = useState(() => readWork() || {props:fillSlots([]), tab:0, view:'overview', scenario:null});
   const [props, setProps] = useState(start.props);
   const [tab, setTab] = useState(start.tab);
@@ -2878,13 +3052,13 @@ function App() {
             {scenario&&<span className="scen-desc">{scDesc}</span>}
           </div>
           <div className="res-tabs">
-            {[['overview','Overview'],['proforma','30-Yr Pro Forma'],['whatif','What if'],['compare','Compare All'],...(props[tab].id?DETAIL_TABS:[])].map(([id,lbl])=>(
+            {[['overview','Overview'],['proforma','30-Yr Pro Forma'],['whatif','What if'],['aftertax','Tax and sale'],['compare','Compare All'],...(props[tab].id?DETAIL_TABS:[])].map(([id,lbl])=>(
               <button key={id} className={`res-tab${view===id?' active':''}`} aria-pressed={view===id} onClick={()=>setView(id)}>{lbl}</button>
             ))}
           </div>
           <div className="res-body" ref={resBody}>
             {view==='overview' && (r
-              ? <Overview key={tab} p={shown[tab]} own={props[tab]} r={r} scenario={scenario}/>
+              ? <Overview key={tab} p={shown[tab]} own={props[tab]} r={r} scenario={scenario} tax={tax} onTax={()=>setView('aftertax')}/>
               : <div className="empty"><div className="empty-icon">📊</div><div className="empty-text">Enter a purchase price to see results</div><div className="empty-sub">Or load a saved property, or paste research JSON</div>
                   {!props.some(p=>parseFloat(p.price)>0) && <button className="btn btn-ghost" style={{marginTop:8}} onClick={()=>{setProps(fillSlots(SAMPLES.map(p=>({...p}))));setTab(0);}}>Try sample properties</button>}</div>
             )}
@@ -2893,6 +3067,7 @@ function App() {
               : <div className="empty"><div className="empty-icon">📈</div><div className="empty-text">Enter property data to see pro forma</div></div>
             )}
             {view==='whatif' && (r ? <WhatIf key={tab+homeKey(props[tab])} p={shown[tab]} r={r} scenario={scenario}/> : <div className="empty"><div className="empty-text">Enter a purchase price to test offers and loans</div></div>)}
+            {view==='aftertax' && (r ? <AfterTax key={tab+homeKey(props[tab])} p={shown[tab]} r={r} tax={tax} setTax={setTax} scenario={scenario}/> : <div className="empty"><div className="empty-text">Enter a purchase price to estimate tax and a sale</div></div>)}
             {view==='compare' && <Compare props={shown} own={props} scenario={scenario}/>}
             {DETAIL_TABS.map(([id,,Tab])=>view===id && (props[tab].id
               ? <Tab key={id} p={props[tab]}/>
