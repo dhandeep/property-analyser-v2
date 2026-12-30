@@ -2065,6 +2065,7 @@ function Metrics({p, r}) {
 // Rough US federal estimate, a layer on top of calc(): it never changes calc() or its results.
 // Flat rates, no state tax. The person's answers stay in this browser: never in share links or print.
 const TAX_KEY = 'pa_tax_v1';
+const DEP_TAX = 0.25; // on gain that comes from past depreciation. The legal maximum, so low incomes may pay less
 const BLD_GUESS = 70; // % of the price, when the county split isn't known
 const TAX_DEF = {income:'', filing:'joint', ord:'24', cg:'15', use:'income', bld:{}};
 const TAX_USE = {income:'Based on my income', none:'Not until I sell', pro:'All of it: real estate professional', str:'All of it: short-term rental I help run'};
@@ -2090,10 +2091,10 @@ const taxReady = s => s.ord!=null && s.cg!=null && s.bld!=null;
 // stock = other long-term gains. W null = income not given: assume it is enough to use every loss, and skip the 3.8% tax.
 const yearTax = (s, {net=0, dep=0, gain=0, stock=0}={}) => {
   const o=s.ord/100, g=s.cg/100;
-  if (s.W==null) return net*o + dep*Math.min(o,0.25) + (gain+stock)*g;
+  if (s.W==null) return net*o + dep*DEP_TAX + (gain+stock)*g;
   const short=Math.max(0,-(s.W+net)), depLeft=Math.max(0,dep-short), rest=Math.max(0,gain+stock-Math.max(0,short-dep)); // losses use up income first, then gains
   const invest = stock + (s.use==='pro'||s.use==='str' ? 0 : net+dep+gain);
-  return Math.max(0,s.W+net)*o + depLeft*Math.min(o,0.25) + rest*g + 0.038*Math.max(0,Math.min(invest, s.W+net+dep+gain+stock-s.thr));
+  return Math.max(0,s.W+net)*o + depLeft*DEP_TAX + rest*g + 0.038*Math.max(0,Math.min(invest, s.W+net+dep+gain+stock-s.thr));
 };
 // Loss that can be used against other income in a year the home isn't sold
 const lossRoom = s => s.use==='none' ? 0 : s.use==='income' ? (s.W==null ? 0 : Math.min(s.W, Math.max(0,Math.min(25000, 25000-(s.W-100000)/2)))) : s.W ?? Infinity;
@@ -2119,7 +2120,7 @@ const taxSale = (p, r, s, rows, y, price, stock=0) => {
   const none=yearTax(s), only=yearTax(s,{net:plainPart,dep,gain})-none, all={net:plainPart+x.res-x.start,dep,gain}, tax=yearTax(s,all)-none;
   const equity=net-x.bal, before=equity+x.cum-r.tcash, past=rows.slice(0,y-1).reduce((a,b)=>a+b.tax,0);
   const flow=rows.slice(0,y).map((b,i)=>i===y-1 ? b.cf+equity-tax : b.after);
-  return {y, sale, net, basis:x.basis, g, dep, gain, short, only, release:x.start-x.res, relTax:tax-only, tax, equity, cash:equity-tax,
+  return {y, sale, net, basis:x.basis, g, dep, gain, short, only, depTax:dep*DEP_TAX, gainTax:gain*s.cg/100, release:x.start-x.res, relTax:tax-only, tax, equity, cash:equity-tax,
           before, after:before-past-tax, past, irr:irr([-r.tcash,...flow]), irrBefore:irr([-r.tcash,...rows.slice(0,y).map((b,i)=>i===y-1?b.cf+equity:b.cf)]),
           stockAlone:yearTax(s,{stock})-none, stockHere:yearTax(s,{...all,stock})-none-tax};
 };
@@ -2188,7 +2189,7 @@ function AfterTax({p, r, tax, setTax, scenario}) {
       </div>
       <div className="exit-grid">
         <div className="exit-cell"><div className="e-lbl">Cash in hand after the sale</div><div className={`e-val${x.cash<0?' neg':''}`}>{fd(x.cash)}</div></div>
-        <div className="exit-cell"><div className="e-lbl">{x.tax<0?'Tax saved in the sale year':'Tax in the sale year'}</div><div className="e-val">{fd(Math.abs(x.tax))}</div></div>
+        <div className="exit-cell"><div className="e-lbl">{x.tax<0?'Tax saved in the sale year':'Tax in the sale year'}</div><div className="e-val">{fd(Math.abs(x.tax))}</div>{x.dep>0 && <div className="sub">Counts {fd(x.depTax)} on past depreciation (25%)</div>}</div>
         <div className="exit-cell"><div className="e-lbl">Total profit after tax</div><div className={`e-val ${tone(x.after)}`}>{fd(x.after)}</div><div className="sub">{fd(x.before)} before tax</div></div>
         <div className="exit-cell"><div className="e-lbl">IRR after tax</div><div className={`e-val ${irrTone(x.irr)}`}>{fp(x.irr)}</div><div className="sub">{fp(x.irrBefore)} before tax</div></div>
       </div>
@@ -2197,7 +2198,11 @@ function AfterTax({p, r, tax, setTax, scenario}) {
         <Row l="Selling costs" v={fd(x.net-x.sale)}/>
         <Row l="Loan paid off" v={fd(-rows[y-1].bal)}/>
         <Row b l="Cash before tax" v={fd(x.equity)}/>
-        <Row l="Tax on the sale itself" v={cost(x.only)} sub={x.g<0?`Sold for ${fd(-x.g)} less than your cost for tax`:x.short?`${fd(x.g)} gain, taxed as normal income because it was held a year or less`:`${fd(x.dep)} of gain from depreciation, ${fd(x.gain)} from the price`}/>
+        {x.short||x.g<0
+          ? <Row l="Tax on the sale itself" v={cost(x.only)} sub={x.g<0?`Sold for ${fd(-x.g)} less than your cost for tax, after depreciation`:`${fd(x.g)} gain, taxed as normal income because it was held a year or less. It includes past depreciation`}/>
+          : <><Row l="Tax on past depreciation (25%)" v={cost(x.depTax)} sub={`${fd(x.dep)} of depreciation, taxed when you sell`}/>
+            <Row l={`Tax on the rest of the gain (${s.cg}%)`} v={cost(x.gainTax)} sub={`${fd(x.gain)} of gain above your cost`}/>
+            {x.only-x.depTax-x.gainTax>=0.5 && <Row l="Investment tax (3.8%)" v={cost(x.only-x.depTax-x.gainTax)} sub="On gains when total income is high"/>}</>}
         <Row l={x.release>=0?'Held losses released':"This year's rental profit"} v={cost(x.relTax)} sub={`${fd(Math.abs(x.release))}${x.release>=0?", including this year's":' taxed as income'}`}/>
         <Row b l="Cash in hand after the sale" v={fd(x.cash)}/>
         {y>1 && <Row l={usedAll>=0?'Tax already saved in earlier years':'Tax already paid in earlier years'} v={fd(usedAll)} sub="Not in the cash above, but counted in total profit"/>}
@@ -2219,7 +2224,7 @@ function AfterTax({p, r, tax, setTax, scenario}) {
         <tbody>{rows.slice(0,Math.max(10,y)).map(b=><tr key={b.y} className={b.y===y?'mine':undefined}><td>{b.y}</td><td>{fd(b.noi)}</td><td>{fd(-b.int)}</td><td>{fd(-b.dep)}</td><td>{fd(b.res)}</td><td className={tone(-b.tax)}>{cost(b.tax)}</td><td>{fd(b.held)}</td><td className={tone(b.after)}>{fd(b.after)}</td></tr>)}</tbody></table></div>
       <div className="r-note">If the home is not sold that year. Taxable result also adds back money set aside for big replacements, which counts toward your cost instead.</div></details>
     <details className="county"><summary>What this leaves out</summary>
-      <div className="r-note">It uses your two tax rates for every dollar, so very large losses or gains will be off. It adds the 3.8% investment tax only when income is entered. It counts a full first year of depreciation and treats all closing costs as part of the cost. It leaves out state tax, faster depreciation, the rental income deduction (QBI), married filing separately, 1031 exchanges and limits on very large losses. Held losses are released only by a full sale to someone unrelated to you.</div></details></>}
+      <div className="r-note">Past depreciation is taxed at 25% on sale, the most the law allows, even in years you couldn't use the loss. Your two tax rates apply to every other dollar, so very large losses or gains will be off. It adds the 3.8% investment tax only when income is entered. It counts a full first year of depreciation and treats all closing costs as part of the cost. It leaves out state tax, faster depreciation, the rental income deduction (QBI), married filing separately, 1031 exchanges and limits on very large losses. Held losses are released only by a full sale to someone unrelated to you.</div></details></>}
   </div>);
 }
 
