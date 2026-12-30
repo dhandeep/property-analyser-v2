@@ -368,8 +368,8 @@ const notesByKey = meta => Object.fromEntries(
 
 // ─── CLOUD (read-only) ───────────────────────────────────────────────────────
 // Both are public, not secrets. Empty = cloud disabled (button hidden).
-const CLOUD_API = '';         // Lambda function URL from `sam deploy` output
-const GOOGLE_CLIENT_ID = '';  // OAuth web client ID from Google Cloud Console
+const CLOUD_API = 'https://6lozapwzlg72aa2gbfbfaueeem0yrdib.lambda-url.us-east-1.on.aws';         // Lambda function URL from `sam deploy` output
+const GOOGLE_CLIENT_ID = '460903201460-p1sttlc38vmupqmpmd329espblo5qf6j.apps.googleusercontent.com';  // OAuth web client ID from Google Cloud Console
 
 // Google ID token, kept in memory only: it lasts about an hour and is gone on reload.
 let auth = null; // {token, email, exp}
