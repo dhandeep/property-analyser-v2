@@ -15,8 +15,8 @@ const ROWS = [
   { id: 'a-condo', version: '2026-12-30T18:05:12Z', name: 'A Condo', type: 'Condo', price: '400000' },
   { id: 'b-house', version: '9',  name: 'B House (old)', type: 'SFH', price: '490000' },
 ];
-const pick = (r, proj) => proj ? Object.fromEntries(Object.entries(r).filter(([k]) =>
-  proj.split(',').map(x => x.trim()).some(p => (p.startsWith('#') ? { '#v': 'version', '#n': 'name', '#t': 'type' }[p] : p) === k))) : r;
+const pick = (r, { ProjectionExpression: proj, ExpressionAttributeNames: names }) => proj ? Object.fromEntries(
+  Object.entries(r).filter(([k]) => proj.split(',').map(x => x.trim()).some(p => (names?.[p] ?? p) === k))) : r;
 
 // Fake DocumentClient. Scan and Query both return two pages to exercise pagination.
 function fakeDdb() {
@@ -29,10 +29,10 @@ function fakeDdb() {
     async send(cmd) {
       const name = cmd.constructor.name, input = cmd.input;
       calls.push({ name, input });
-      if (name === 'ScanCommand') return paged(ROWS.map(r => pick(r, input.ProjectionExpression)), input);
+      if (name === 'ScanCommand') return paged(ROWS.map(r => pick(r, input)), input);
       if (name === 'QueryCommand') {
         const id = input.ExpressionAttributeValues[':id'];
-        return paged(ROWS.filter(r => r.id === id).map(r => pick(r, input.ProjectionExpression)), input);
+        return paged(ROWS.filter(r => r.id === id).map(r => pick(r, input)), input);
       }
       if (name === 'GetCommand') return { Item: ROWS.find(r => r.id === input.Key.id && r.version === input.Key.version) };
       throw new Error(`unexpected ${name}`);
@@ -93,7 +93,8 @@ test('list: one entry per id, from its highest version, versions newest first', 
   const r = await handler(ev('GET', '/properties/'));
   assert.equal(r.statusCode, 200);
   assert.equal(r.headers['cache-control'], 'no-store');
-  assert.deepEqual(body(r).items, [
+  const core = ({ id, name, type, price, version, versions }) => ({ id, name, type, price, version, versions });
+  assert.deepEqual(body(r).items.map(core), [
     { id: 'a-condo', name: 'A Condo', type: 'Condo', price: '400000',
       version: '2026-12-30T18:05:12Z', versions: ['2026-12-30T18:05:12Z'] },
     { id: 'b-house', name: 'B House', type: 'SFH', price: '500000', version: '10', versions: ['10', '9', '2'] },

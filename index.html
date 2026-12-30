@@ -86,6 +86,8 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
 .res-tab{padding:10px 20px;font-size:12px;font-weight:500;cursor:pointer;color:var(--muted);border:none;border-bottom:2px solid transparent;background:transparent}
 .res-tab.active{color:var(--text);border-bottom-color:var(--accent)}
 .res-body{padding:20px 24px}
+.res-tabs{flex-wrap:wrap}
+.res-tab{white-space:nowrap;padding-left:14px;padding-right:14px}
 
 /* Metrics grid */
 .metrics-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:1px;background:var(--border);border:1px solid var(--border);border-radius:var(--r);overflow:hidden;margin-bottom:20px}
@@ -153,6 +155,46 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
 .empty-icon{font-size:36px;opacity:.25}
 .empty-text{font-size:13px;color:var(--muted)}
 .empty-sub{font-size:11px;color:var(--muted);opacity:.6}
+
+/* Research */
+.pill{display:inline-block;font-size:10px;font-weight:600;padding:2px 7px;border-radius:9px;white-space:nowrap;border:1px solid transparent}
+.pill.sm{font-size:9px;margin-left:6px}
+.pill.ok{background:#00C9A726;color:var(--accent)}
+.pill.warn{background:#FFB80026;color:var(--yellow)}
+.pill.bad{background:#FF475730;color:#FF7A86}
+.pill.dim{background:var(--surface2);color:#A9B8C7}
+.pill.unk{background:transparent;color:#A9B8C7;border:1px dashed #6B7E94}
+.nf{color:#8A9BAE;font-style:italic;font-family:var(--sans)}
+.r-sum{margin-bottom:16px;font-size:12px}
+.r-line{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin-bottom:8px;color:#A9B8C7}
+.r-note{font-size:12px;color:#A9B8C7;margin:0 0 12px}
+.r-flags{padding:10px 14px;border:1px solid #FF475760;background:#FF475712;border-radius:var(--r)}
+.r-flags b{color:#FF7A86;font-weight:600}
+.r-flags ol{margin:4px 0 0 18px}
+.alert{margin-bottom:12px;padding:10px 14px;border-radius:var(--r);font-size:13px;font-weight:600;border:1px solid var(--red);background:#FF475726;color:#FFB3BA}
+.alert.warn{border-color:#FFB80080;background:#FFB80014;color:var(--yellow);font-weight:500}
+.r-sec{margin-bottom:22px}
+.r-empty{padding:12px 16px;font-size:12px;color:#8A9BAE;font-style:italic}
+.facts{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px 18px;margin-bottom:12px}
+.f-val{font-size:13px;overflow-wrap:anywhere}
+.f-val.neg{color:var(--red)}
+.r-table{width:100%;border-collapse:collapse;font-size:12px}
+.r-table th{text-align:left;font-size:10px;font-weight:600;color:#8A9BAE;padding:6px 10px;border-bottom:1px solid var(--border);white-space:nowrap}
+.r-table td{padding:6px 10px;border-bottom:1px solid var(--border);vertical-align:top;overflow-wrap:anywhere}
+.r-table .sub{font-size:10px;color:#8A9BAE}
+.ext{color:#8FA8FF}
+.modal.wide{width:1080px}
+.flt-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--border);font-size:11px;color:#A9B8C7}
+.flt{max-width:170px;background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:3px;font-size:12px;padding:4px 6px}
+.list-scroll{overflow-x:auto}
+.r-table.list{min-width:1000px}
+.r-table.list td{overflow-wrap:normal;white-space:nowrap}
+.r-table.list td.nm{white-space:normal}
+.r-table.list tbody tr{cursor:pointer}
+.r-table.list tbody tr:hover,.r-table.list tr.on{background:var(--surface2)}
+.r-table.list tr.dim{opacity:.4;cursor:not-allowed}
+.r-table.list .nm{min-width:190px}
+.m-ver{font-family:var(--mono);font-size:10px;color:#A9B8C7;background:var(--surface2);border:1px solid var(--border);border-radius:3px;padding:1px 4px;max-width:150px}
 
 /* Tooltip */
 [data-tip]{position:relative}
@@ -353,6 +395,8 @@ const FIELD_ALIAS = {
   selling_costs:'sell_cost_pct', rent_growth_pct:'rent_grow_pct', rent_growth:'rent_grow_pct',
   exit_cap_rate_pct:'exit_cap_pct', exit_cap_rate:'exit_cap_pct', property_type:'type',
 };
+// Other names normalize() reads; everything else is carried through as is
+const CONSUMED = new Set(['name_address','address','property','section_a_basics','section_c_income','section_d_expenses','section_f_exit','_flags']);
 const FLAG_LABEL = {missing:'MISSING', guessed:'GUESS', defaulted:'DEFAULT', low:'LOW'};
 const flagCounts = p => Object.values(p._flags||{}).reduce((c,f)=>(c[f.kind]=(c[f.kind]||0)+1,c),{});
 const withoutFlags = (p, keys) => {
@@ -408,13 +452,284 @@ async function cloudGet(path) {
   return res.json();
 }
 
-function CloudPicker({onLoad, onClose}) {
+// ─── RESEARCH (schema version 2) ─────────────────────────────────────────────
+// Every group is optional: a missing group is "Not researched", a null value is "Not found".
+// All text is rendered by React as plain text, and only https:// links are opened.
+const STATUS = {active:['Active','ok'], pending:['Pending','warn'], sold:['Sold','bad'],
+                off_market:['Off market','dim'], not_for_sale:['Not for sale','dim']};
+const DECISION = {watching:'Watching', toured:'Toured', offered:'Offered', passed:'Passed'};
+const RISK_LABEL = {hoa_rental_rules:'HOA rental rules'};
+const words = k => { const t = String(k).replace(/_/g,' '); return t.charAt(0).toUpperCase()+t.slice(1); };
+const NF = <span className="nf">Not found</span>;
+const money = v => v==null ? NF : fd(Number(v));
+const val = v => v==null || v==='' ? NF : String(v);
+const pctv = v => v==null ? NF : `${v}%`;
+
+// Older records only have a free-text status in _meta
+const statusOf = p => {
+  if (p.status && typeof p.status==='object') return p.status;
+  const m = p._meta || {}, t = String(m.status||'').toLowerCase();
+  if (!t) return null;
+  const state = t.startsWith('sold') ? 'sold' : t.startsWith('active') ? 'active' : t.startsWith('pending') ? 'pending'
+              : t.startsWith('off market') ? 'off_market' : t.startsWith('not for sale') ? 'not_for_sale' : null;
+  return {state, checked:m.status_checked??null, list_price:null, listed_date:null,
+          sold_price:m.sold_price==null?null:Number(m.sold_price), sold_date:m.sold_date??null, note:m.status};
+};
+function StatusBadge({p}) {
+  const s = statusOf(p);
+  if (!s) return <span className="pill dim">Status unknown</span>;
+  const [lbl, cls] = STATUS[s.state] || [s.note||'Status unknown','dim'];
+  return <span className={`pill ${cls}`} title={s.checked?`Checked ${s.checked}`:undefined}>{lbl}</span>;
+}
+function Link({url, children}) {
+  return /^https:\/\//.test(url||'')
+    ? <a className="ext" href={url} target="_blank" rel="noopener noreferrer">{children}</a> : <>{children}</>;
+}
+
+// "2026-12" means the day is unknown: use the first or last day of that month
+const toDate = (s, end=false) => {
+  const m = /^(\d{4})-(\d{2})(?:-(\d{2}))?/.exec(s||'');
+  if (!m) return null;
+  return m[3] ? new Date(+m[1], m[2]-1, +m[3]) : end ? new Date(+m[1], +m[2], 0) : new Date(+m[1], m[2]-1, 1);
+};
+const olderThanMonths = (s, n) => {
+  const d = toDate(s, true); if (!d) return false;
+  const c = new Date(); c.setHours(0,0,0,0); c.setMonth(c.getMonth()-n);
+  return d < c;
+};
+// Counts to today only while it's for sale; otherwise to the sale or removal date
+const daysOnMarket = p => {
+  const s = p.status, from = toDate(s?.listed_date);
+  if (!from) return null;
+  const removed = (p.price_history||[]).filter(e=>e.event==='removed' && e.date>=s.listed_date).map(e=>e.date).sort().pop();
+  const to = s.state==='active'||s.state==='pending' ? new Date() : toDate(s.state==='sold' ? s.sold_date : removed);
+  return to ? Math.max(0, Math.floor((to-from)/86400000)) : null;
+};
+// Yearly appreciation at which total profit over the hold is zero
+const breakEvenAppx = p => {
+  const f = a => calc({...p, appx_pct:String(a)})?.profit;
+  let lo=-20, hi=30;
+  const flo=f(lo), fhi=f(hi);
+  if (flo==null || !(flo<0 && fhi>0)) return null;
+  for (let i=0;i<50;i++) { const m=(lo+hi)/2; if (f(m)<0) lo=m; else hi=m; }
+  return (lo+hi)/2;
+};
+
+function Facts({rows}) {
+  return <div className="facts">{rows.map(([l,v,c])=>(
+    <div key={l} className="fact"><div className="e-lbl">{l}</div><div className={`f-val ${c||''}`}>{v}</div></div>))}</div>;
+}
+function Table({cols, rows, empty='None found'}) {
+  if (!rows.length) return <div className="r-empty">{empty}</div>;
+  return (
+    <div className="pf-scroll"><table className="r-table">
+      <thead><tr>{cols.map(c=><th key={c}>{c}</th>)}</tr></thead>
+      <tbody>{rows.map((r,i)=><tr key={i}>{r.map((c,j)=><td key={j}>{c}</td>)}</tr>)}</tbody>
+    </table></div>
+  );
+}
+const Sec = ({t, children}) => <div className="r-sec"><div className="section-title">{t}</div>{children}</div>;
+const NotResearched = () => <div className="r-empty">Not researched</div>;
+
+function PastDue({p}) {
+  const v = p.tax?.past_due;
+  return v>0 ? <div className="alert">Unpaid property tax: ${Number(v).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}. Confirm it is cleared before any offer.</div> : null;
+}
+
+// Shown at the top of Overview: status, warnings, then red flags
+function ResearchSummary({p}) {
+  const flags = Array.isArray(p._meta?.red_flags) ? p._meta.red_flags : [];
+  const s = statusOf(p);
+  if (!s && !flags.length && !p.tax) return null;
+  const dom = daysOnMarket(p), be = breakEvenAppx(p);
+  return (
+    <div className="r-sum">
+      <div className="r-line">
+        <StatusBadge p={p}/>
+        {s?.state==='sold' && <span>{s.sold_price!=null?`for ${fd(s.sold_price)}`:'price not found'}{s.sold_date?` on ${s.sold_date}`:''}</span>}
+        {dom!=null && <span>{dom} days on market</span>}
+        {s?.checked && <span>checked {s.checked}</span>}
+        {be!=null && <span title="Yearly appreciation needed for zero total profit over the hold">breaks even at {be.toFixed(1)}%/yr appreciation</span>}
+        <Link url={p._meta?.listing_url}>{/^https:\/\//.test(p._meta?.listing_url||'')?'Listing ↗':null}</Link>
+      </div>
+      {s?.note && p.status && <div className="r-note">{s.note}</div>}
+      <PastDue p={p}/>
+      {flags.length>0 && <div className="r-flags"><b>⚑ Red flags</b><ol>{flags.map((f,i)=><li key={i}>{String(f)}</li>)}</ol></div>}
+    </div>
+  );
+}
+
+function PriceChart({history, estimates}) {
+  const ev = history.filter(e=>e.price!=null && toDate(e.date)).map(e=>({...e,t:+toDate(e.date)})).sort((a,b)=>a.t-b.t);
+  const es = estimates.filter(e=>e.kind==='value' && toDate(e.date)).map(e=>({...e,t:+toDate(e.date)}));
+  if (ev.length+es.length<2) return null;
+  const W=640,H=200,PL=56,PR=14,PT=12,PB=24, all=[...ev.map(e=>[e.t,e.price]),...es.map(e=>[e.t,e.amount])];
+  const ts=all.map(a=>a[0]), vs=all.map(a=>a[1]);
+  const t0=Math.min(...ts), t1=Math.max(...ts), v0=Math.min(...vs)*0.95, v1=Math.max(...vs)*1.05;
+  const x=t=>PL+(t-t0)/((t1-t0)||1)*(W-PL-PR), y=v=>PT+(1-(v-v0)/((v1-v0)||1))*(H-PT-PB);
+  const day=t=>new Date(t).toLocaleDateString(undefined,{year:'numeric',month:'short'});
+  return (
+    <div className="chart-wrap">
+      <div className="chart-lbl"><span style={{color:'#00C9A7'}}>●</span> asking price <span style={{color:'#FFB800'}}>●</span> sold <span style={{color:'#8FA8FF'}}>◆</span> value estimate</div>
+      <svg viewBox={`0 0 ${W} ${H}`} style={{width:'100%',display:'block'}} role="img" aria-label="Price history and value estimates">
+        {[v0,(v0+v1)/2,v1].map(v=><g key={v}><line x1={PL} x2={W-PR} y1={y(v)} y2={y(v)} stroke="#263040"/>
+          <text x={PL-6} y={y(v)+3} textAnchor="end" fontSize={10} fill="#8A9BAE">${Math.round(v/1000)}k</text></g>)}
+        <text x={PL} y={H-6} fontSize={10} fill="#8A9BAE">{day(t0)}</text>
+        <text x={W-PR} y={H-6} textAnchor="end" fontSize={10} fill="#8A9BAE">{day(t1)}</text>
+        <polyline fill="none" stroke="#4a5e72" strokeWidth={1.5} points={ev.map(e=>`${x(e.t)},${y(e.price)}`).join(' ')}/>
+        {ev.map((e,i)=><circle key={i} cx={x(e.t)} cy={y(e.price)} r={4} fill={e.event==='sold'?'#FFB800':'#00C9A7'}><title>{`${e.date} ${words(e.event)} ${fd(e.price)}`}</title></circle>)}
+        {es.map((e,i)=><rect key={i} x={x(e.t)-4} y={y(e.amount)-4} width={8} height={8} fill="#8FA8FF" transform={`rotate(45 ${x(e.t)} ${y(e.amount)})`}><title>{`${words(e.source)} ${fd(e.amount)} (${e.date})`}</title></rect>)}
+      </svg>
+    </div>
+  );
+}
+const estRows = l => l.map(e=>[words(e.source), money(e.amount), e.low==null&&e.high==null?NF:<>{money(e.low)} to {money(e.high)}</>, val(e.date)]);
+
+function PriceTab({p}) {
+  const h=p.price_history, es=p.estimates, m=p.market, o=p.offer;
+  return (<div>
+    <PriceChart history={h||[]} estimates={es||[]}/>
+    <Sec t="Price history">{h ? <Table cols={['Date','Event','Price','Source']} rows={h.map(e=>[val(e.date),words(e.event),e.event==='removed'&&e.price==null?'—':money(e.price),val(e.source)])}/> : <NotResearched/>}</Sec>
+    <Sec t="Value estimates">{es ? <Table cols={['Source','Estimate','Range','Date']} rows={estRows(es.filter(e=>e.kind==='value'))}/> : <NotResearched/>}</Sec>
+    <Sec t="Offer">{o ? <><Facts rows={[['Fair price, low',money(o.fair_low)],['Fair price, high',money(o.fair_high)],['Seller credit',money(o.seller_credit)]]}/>{o.note&&<div className="r-note">{o.note}</div>}</> : <NotResearched/>}</Sec>
+    <Sec t="Zip market, per year">{m ? <>
+      <Table cols={['','1 yr','3 yr','5 yr','10 yr']} rows={[['Home values','value'],['Rents','rent']].map(([l,k])=>[l,...[1,3,5,10].map(n=>pctv(m[`${k}_growth_${n}yr_pct`]))])}/>
+      <div className="r-note">As of {val(m.as_of)}{m.median_sale_price!=null&&` · median sale ${fd(m.median_sale_price)}`}{m.sale_to_list_pct!=null&&` · sale to list ${m.sale_to_list_pct}%`}{m.days_on_market!=null&&` · ${m.days_on_market} days on market`}{m.note&&` · ${m.note}`}</div></> : <NotResearched/>}</Sec>
+  </div>);
+}
+
+const bedBath = c => <>{val(c.beds)} / {val(c.baths)}</>;
+function CompsTab({p}) {
+  if (!p.comps) return <NotResearched/>;
+  const old = c => c.status==='sold' && olderThanMonths(c.date,6);
+  const stale = p.comps.filter(c=>c.used_for_arv && old(c)).length;
+  return (<div>
+    <Facts rows={[['ARV input',money(p.arv||null)],['Sales used for ARV',p.comps.filter(c=>c.used_for_arv).length]]}/>
+    {stale>0 && <div className="alert warn">{stale} sale{stale===1?'':'s'} used for ARV {stale===1?'is':'are'} over 6 months old. Treat the value as low confidence.</div>}
+    <Table cols={['Address','Status','Price','Date','Bed / bath','Sq ft','Miles','For ARV','Note']} rows={p.comps.map(c=>[
+      <Link url={c.url}>{val(c.address)}</Link>, words(c.status), money(c.price),
+      <>{val(c.date)}{old(c)&&<span className="pill warn sm">Over 6 months</span>}</>, bedBath(c),
+      c.sqft==null?NF:c.sqft.toLocaleString(), val(c.distance_mi), c.used_for_arv?<span aria-label="Used for ARV" style={{color:'var(--accent)'}}>✓</span>:'', c.note||''])}/>
+  </div>);
+}
+
+function RentTab({p}) {
+  const es=p.estimates, rc=p.rent_comps, rent=parseFloat(p.rent_mo)||null, note=notesByKey(p._meta).rent_mo;
+  return (<div>
+    <Facts rows={[['Rent used in the model',money(rent)]]}/>
+    {note && <div className="r-note">{note}</div>}
+    <Sec t="Rent estimates">{es ? <Table cols={['Source','Estimate','Range','Date','Against model']} rows={es.filter(e=>e.kind==='rent').map((e,i)=>[...estRows([e])[0],rent?diffMoney(e.amount-rent):'—'])}/> : <NotResearched/>}</Sec>
+    <Sec t="Active rentals (asking rents)">{rc ? <Table cols={['Address','Rent','Against model','Bed / bath','Sq ft','Days listed','Checked','Note']} rows={rc.map(c=>[
+      <Link url={c.url}>{val(c.address)}</Link>, money(c.rent), rent?diffMoney(c.rent-rent):'—', bedBath(c), c.sqft==null?NF:c.sqft.toLocaleString(), val(c.days_listed), val(c.checked), c.note||''])}/> : <NotResearched/>}</Sec>
+  </div>);
+}
+const diffMoney = d => d===0 ? 'same' : `${d>0?'+':'-'}$${Math.abs(Math.round(d)).toLocaleString()}`;
+
+const RISK = {flagged:['⚑ Flagged','bad',0], not_checked:['? Not checked','unk',1], clear:['✓ Clear','ok',2]};
+function RiskTab({p}) {
+  if (!p.risk) return <NotResearched/>;
+  const rows = Object.entries(p.risk).map(([k,r])=>({k,...r,s:RISK[r?.status]||RISK.not_checked})).sort((a,b)=>a.s[2]-b.s[2]);
+  return (<div>
+    <div className="r-note">Not checked means nobody has looked. It doesn't mean there's no problem.</div>
+    <Table cols={['Risk','Status','Detail','Source']} rows={rows.map(r=>[RISK_LABEL[r.k]||words(r.k),<span className={`pill ${r.s[1]}`}>{r.s[0]}</span>,val(r.detail),val(r.source)])}/>
+  </div>);
+}
+
+function TaxChart({history}) {
+  const h=[...history].filter(x=>x.assessed!=null||x.bill!=null).sort((a,b)=>a.tax_year-b.tax_year);
+  if (h.length<2) return null;
+  const mx=k=>Math.max(...h.map(x=>x[k]||0))||1, W=640,H=150,bw=W/h.length;
+  const bar=(x,k,i,off,col)=>x[k]==null?null:<rect x={i*bw+bw/2+off} y={H-24-(x[k]/mx(k))*(H-40)} width={16} height={(x[k]/mx(k))*(H-40)} fill={col}><title>{`${x.tax_year} ${k} ${fd(x[k])}`}</title></rect>;
+  return (<div className="chart-wrap">
+    <div className="chart-lbl"><span style={{color:'#4a7a99'}}>■</span> assessed value (peak {fd(mx('assessed'))}) <span style={{color:'#FFB800'}}>■</span> tax bill (peak {fd(mx('bill'))}). Each is scaled to its own peak.</div>
+    <svg viewBox={`0 0 ${W} ${H}`} style={{width:'100%',display:'block'}} role="img" aria-label="Assessed value and tax bill by year">
+      {h.map((x,i)=><g key={x.tax_year}>{bar(x,'assessed',i,-18,'#4a7a99')}{bar(x,'bill',i,2,'#FFB800')}<text x={i*bw+bw/2} y={H-8} textAnchor="middle" fontSize={10} fill="#8A9BAE">{x.tax_year}</text></g>)}
+    </svg></div>);
+}
+function TaxHoaTab({p}) {
+  const t=p.tax, h=p.hoa;
+  return (<div>
+    <Sec t="Property tax">{t ? <>
+      <PastDue p={p}/>
+      <Facts rows={[['Annual bill',money(t.annual_bill)],['Bill year',val(t.bill_year)],
+        ['Unpaid tax', t.past_due==null?<span className="pill unk">? Not checked</span>:t.past_due>0?money(t.past_due):'Paid up', t.past_due>0?'neg':'']]}/>
+      {t.note&&<div className="r-note">{t.note}</div>}
+      <TaxChart history={t.history||[]}/>
+      <Table cols={['Tax year','Assessed','Bill']} rows={(t.history||[]).map(x=>[val(x.tax_year),money(x.assessed),money(x.bill)])}/></> : <NotResearched/>}</Sec>
+    <Sec t="HOA">{h ? <>
+      <Facts rows={[['Monthly fee',money(h.monthly)],['Homes',val(h.units)],['Rental cap',val(h.rental_cap)],['Reserves',money(h.reserves)],['Special assessment',val(h.special_assessment)],['Manager',val(h.manager)],['Covers',h.covers?.length?h.covers.join(', '):NF]]}/>
+      {h.note&&<div className="r-note">{h.note}</div>}</> : <NotResearched/>}</Sec>
+  </div>);
+}
+
+function NotesTab({p}) {
+  const d=p.decision, c=p.condition, l=p.location;
+  return (<div>
+    <Sec t="Decision">{d?.state ? <>
+      <Facts rows={[['State',DECISION[d.state]||d.state],['Reason',val(d.reason)],['Notes',val(d.notes)],['Updated',val(d.updated)]]}/></>
+      : <div className="r-empty">Undecided</div>}
+      <div className="r-note">Read-only for now: this site can't save changes to the cloud yet.</div></Sec>
+    <Sec t="Condition">{c ? <Facts rows={[...['roof','heating','cooling','water_heater','updates'].map(k=>[words(k),val(c[k])]),['Inspected',c.inspected==null?NF:c.inspected?'Yes':'No']]}/> : <NotResearched/>}</Sec>
+    <Sec t="Location">{l ? <>
+      <Facts rows={[['City',val(l.city)],['Zip',val(l.zip)],['County',val(l.county)],['Parcel',val(l.parcel)],['Zoning',val(l.zoning)],['Lot sq ft',l.lot_sqft==null?NF:l.lot_sqft.toLocaleString()],
+        ...['walk','bike','transit','quiet'].map(k=>[`${words(k)} score (of 10)`,val(l.scores?.[k])])]}/>
+      <Table cols={['School','Level','Rating','Miles']} rows={(l.schools||[]).map(s=>[val(s.name),words(s.level),val(s.rating),val(s.distance_mi)])}/></> : <NotResearched/>}</Sec>
+    <Sec t="Sources">{p.sources ? <Table cols={['Topic','Link','Checked']} rows={p.sources.map(s=>[words(s.topic),<Link url={s.url}>{val(s.url)}</Link>,val(s.checked)])}/> : <NotResearched/>}</Sec>
+  </div>);
+}
+
+// What changed between two versions: inputs and notes by field, research groups by name
+const plain = o => o && typeof o==='object' && !Array.isArray(o);
+const show = v => v===undefined ? '(none)' : v===null ? 'Not found' : Array.isArray(v) ? `${v.length} entr${v.length===1?'y':'ies'}` : plain(v) ? 'details' : String(v);
+const same = (a,b) => {
+  if (a===b) return true;
+  if (Array.isArray(a) && Array.isArray(b)) return a.length===b.length && a.every((x,i)=>same(x,b[i]));
+  if (!plain(a) || !plain(b)) return false;
+  const k=Object.keys(a); return k.length===Object.keys(b).length && k.every(x=>x in b && same(a[x],b[x]));
+};
+const changes = (a, b, path='') => [...new Set([...Object.keys(a),...Object.keys(b)])].flatMap(k => {
+  if (!path && ['id','version'].includes(k)) return [];
+  if (same(a[k],b[k])) return [];
+  const name = path ? `${path} › ${words(k)}` : k==='_meta' ? 'Research' : words(k);
+  if (plain(a[k]) && plain(b[k])) return changes(a[k],b[k],name);
+  if (a[k]===undefined && typeof b[k]==='object') return [[name,'','added']];
+  if (b[k]===undefined && typeof a[k]==='object') return [[name,'removed','']];
+  return [[name,show(a[k]),Array.isArray(a[k])&&Array.isArray(b[k])&&a[k].length===b[k].length?'entries edited':show(b[k])]];
+});
+const MAX_VERSIONS = 10;
+function VersionsTab({p}) {
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState(null);
+  React.useEffect(() => {
+    let live = true; setData(null); setErr(null);
+    if (!p.id || !p.version) return;
+    (async () => {
+      const all = (await cloudGet('/properties')).items.find(x=>x.id===p.id)?.versions || [];
+      const full = await Promise.all(all.slice(0,MAX_VERSIONS+1).map(v=>cloudGet(`/properties/${encodeURIComponent(p.id)}?version=${encodeURIComponent(v)}`)));
+      if (live) setData({full, total:all.length});
+    })().catch(e => live && setErr(e instanceof NeedSignIn ? 'Open Load from cloud and sign in to see versions.' : e.message));
+    return () => { live = false; };
+  }, [p.id, p.version]);
+  if (!p.id || !p.version) return <div className="r-empty">Load this property from the cloud to see its versions.</div>;
+  if (err) return <div className="r-empty">{err}</div>;
+  if (!data) return <div className="r-empty">Loading…</div>;
+  return (<div>{data.full.slice(0,MAX_VERSIONS).map((v,i) => {
+    const prev = data.full[i+1], ch = prev ? changes(prev,v) : [];
+    return <Sec key={v.version} t={<>{v.version}{i===0&&' · latest'}{v.version===p.version&&' · loaded'}</>}>
+      {!prev ? <div className="r-empty">First version</div> : ch.length ? <Table cols={['Changed','Before','After']} rows={ch}/> : <div className="r-empty">No changes</div>}</Sec>;
+  })}{data.total>MAX_VERSIONS && <div className="r-note">Showing the newest {MAX_VERSIONS} of {data.total} versions.</div>}</div>);
+}
+const DETAIL_TABS = [['price','Price',PriceTab],['comps','Comps',CompsTab],['rent','Rent',RentTab],['risk','Risk',RiskTab],
+                     ['taxhoa','Tax & HOA',TaxHoaTab],['notes','Notes',NotesTab],['versions','Versions',VersionsTab]];
+
+function CloudPicker({normalize, onLoad, onClose}) {
   const [items, setItems] = useState(null);
   const [err, setErr] = useState(null);
   const [needAuth, setNeedAuth] = useState(!signedIn());
   const [sel, setSel] = useState([]);
   const [ver, setVer] = useState({}); // id → chosen version; default is the highest
   const [busy, setBusy] = useState(false);
+  const [flt, setFlt] = useState({status:'', city:'', type:'', decision:''});
   const btnRef = useRef(null);
 
   const fetchList = () => {
@@ -451,13 +766,29 @@ function CloudPicker({onLoad, onClose}) {
       setErr(e.message); setBusy(false);
     }
   };
+  const cities = [...new Set((items||[]).map(it=>it.city).filter(Boolean))].sort();
+  const types = [...new Set((items||[]).map(it=>it.type).filter(Boolean))].sort();
+  const shown = (items||[]).filter(it =>
+    (!flt.status || (statusOf(it)?.state||'unknown')===flt.status) && (!flt.city || it.city===flt.city) &&
+    (!flt.type || it.type===flt.type) && (!flt.decision || (it.decision||'none')===flt.decision));
+  const pick = (k, lbl, opts) => (
+    <select className="flt" aria-label={lbl} value={flt[k]} onChange={e=>setFlt(f=>({...f,[k]:e.target.value}))}>
+      <option value="">{lbl}: all</option>{opts.map(([v,t])=><option key={v} value={v}>{t}</option>)}
+    </select>);
   return (
     <div className="modal-bg" onClick={e => e.target === e.currentTarget && onClose()}>
-      <div className="modal">
+      <div className={`modal${items ? ' wide' : ''}`}>
         <div className="modal-head">
           <span>Load from cloud <span style={{color:'var(--muted)',fontWeight:400}}>· pick up to 4</span></span>
-          <button className="btn btn-ghost" onClick={onClose}>✕</button>
+          <button className="btn btn-ghost" aria-label="Close" onClick={onClose}>✕</button>
         </div>
+        {items?.length > 0 && <div className="flt-bar">
+          {pick('status','Status',[...Object.entries(STATUS).map(([k,[l]])=>[k,l]),['unknown','Unknown']])}
+          {pick('city','City',cities.map(c=>[c,c]))}
+          {pick('type','Type',types.map(c=>[c,c]))}
+          {pick('decision','Decision',[...Object.entries(DECISION),['none','Undecided']])}
+          <span>{shown.length} of {items.length}</span>
+        </div>}
         <div className="modal-body">
           {needAuth && (
             <div style={{padding:'14px 16px',display:'flex',flexDirection:'column',gap:10,alignItems:'flex-start'}}>
@@ -465,24 +796,31 @@ function CloudPicker({onLoad, onClose}) {
               <div ref={btnRef} className="gsi-btn"/>
             </div>
           )}
-          {!needAuth && !items && !err && <div className="modal-row" style={{cursor:'default',color:'var(--muted)'}}>Loading…</div>}
-          {items && !items.length && <div className="modal-row" style={{cursor:'default',color:'var(--muted)'}}>No saved properties yet</div>}
-          {items && items.map(it => {
-            const on = sel.includes(it.id), full = !on && sel.length >= 4;
-            return (
-              <label key={it.id} className={`modal-row${full?' dim':''}`}>
-                <input type="checkbox" checked={on} disabled={full} onChange={() => toggle(it.id)}/>
-                <span>{it.name || it.id}<span style={{color:'var(--muted)'}}>{it.type ? ` · ${it.type}` : ''}</span></span>
-                {(it.versions?.length || 0) > 1
-                  ? <select className="m-ver" title="Version" value={ver[it.id] ?? it.version}
-                      onChange={e => setVer(v => ({...v, [it.id]: e.target.value}))}>
-                      {it.versions.map((v, i) => <option key={v} value={v}>{v}{i === 0 ? ' (latest)' : ''}</option>)}
-                    </select>
-                  : it.version ? <span className="m-ver" title="Version">{it.version}</span> : null}
-                <span className="m-price">{it.price ? fd(parseFloat(it.price)) : ''}</span>
-              </label>
-            );
-          })}
+          {!needAuth && !items && !err && <div className="r-empty">Loading…</div>}
+          {items && !items.length && <div className="r-empty">No saved properties yet</div>}
+          {items?.length > 0 && !shown.length && <div className="r-empty">No properties match these filters</div>}
+          {shown.length > 0 && <div className="list-scroll"><table className="r-table list">
+            <thead><tr>{['','Property','Status','Price','Since first list','Cash flow / mo','Risks','Decision','Version'].map(h=><th key={h}>{h}</th>)}</tr></thead>
+            <tbody>{shown.map(it => {
+              const on = sel.includes(it.id), full = !on && sel.length >= 4, s = statusOf(it);
+              const r = it.inputs ? calc(normalize(it.inputs, 0)) : null;
+              const price = parseFloat(it.price)||null, ch = it.first_list_price && price ? price-it.first_list_price : null;
+              return (
+                <tr key={it.id} className={full?'dim':on?'on':''} onClick={()=>!full&&toggle(it.id)}>
+                  <td><input type="checkbox" aria-label={`Select ${it.name||it.id}`} checked={on} disabled={full} onClick={e=>e.stopPropagation()} onChange={()=>toggle(it.id)}/></td>
+                  <td className="nm">{it.name || it.id}<div className="sub">{[it.type,it.city].filter(Boolean).join(' · ')}</div></td>
+                  <td><StatusBadge p={it}/>{s?.state==='sold'&&s.sold_price!=null&&<div className="sub">for {fd(s.sold_price)}</div>}</td>
+                  <td>{price?fd(price):'—'}</td>
+                  <td>{ch==null?<span className="nf">Not known</span>:ch===0?'No change':<span style={{color:ch<0?'var(--accent)':'var(--red)'}}>{diffMoney(ch)} ({(ch/it.first_list_price*100).toFixed(1)}%)</span>}</td>
+                  <td>{r?<span style={{color:r.cf_mo>=0?'var(--accent)':'var(--red)'}}>{fd(r.cf_mo)}</span>:'—'}</td>
+                  <td>{it.risks_flagged==null?<span className="nf">Not researched</span>:<>{it.risks_flagged} flagged<div className="sub">{it.risks_not_checked} not checked</div></>}</td>
+                  <td>{DECISION[it.decision]||<span className="nf">Undecided</span>}</td>
+                  <td onClick={e=>e.stopPropagation()}>{(it.versions?.length||0)>1
+                    ? <select className="m-ver" aria-label="Version" value={ver[it.id] ?? it.version} onChange={e=>setVer(v=>({...v,[it.id]:e.target.value}))}>
+                        {it.versions.map((v,i)=><option key={v} value={v}>{v}{i===0?' (latest)':''}</option>)}</select>
+                    : <span className="m-ver">{it.version}</span>}</td>
+                </tr>);
+            })}</tbody></table></div>}
         </div>
         <div className="modal-foot">
           {!needAuth && (
@@ -652,6 +990,7 @@ function Overview({p, r}) {
   const dscrcls=r.dscr>=1.25?'pos':r.dscr>=1.0?'warn':'neg';
   return (
     <div>
+      <ResearchSummary p={p}/>
       <GapNote p={p}/>
       <div className="metrics-grid">
         <div className="metric">
@@ -999,6 +1338,11 @@ function App() {
     delete flags.arv; // ARV isn't shown in the input panel or used by calc()
     if (Object.keys(flags).length) flat._flags = flags;
 
+    // Keep every field we don't use here, so research survives a later save
+    Object.keys(d).forEach(k => {
+      if (!(k in flat) && !(k in FIELD_ALIAS) && !CONSUMED.has(k)) flat[k] = d[k];
+    });
+
     // Carry identity and research notes through untouched (calc() ignores them)
     if (d.id != null && d.id !== '') flat.id = String(d.id);
     if (d.version != null && d.version !== '') flat.version = String(d.version);
@@ -1118,7 +1462,7 @@ function App() {
             {scenario&&<span className="scen-desc">{scDesc}</span>}
           </div>
           <div className="res-tabs">
-            {[['overview','Overview'],['proforma','30-Yr Pro Forma'],['compare','Compare All']].map(([id,lbl])=>(
+            {[['overview','Overview'],['proforma','30-Yr Pro Forma'],['compare','Compare All'],...(props[tab].id?DETAIL_TABS:[])].map(([id,lbl])=>(
               <button key={id} className={`res-tab${view===id?' active':''}`} onClick={()=>setView(id)}>{lbl}</button>
             ))}
           </div>
@@ -1132,10 +1476,13 @@ function App() {
               : <div className="empty"><div className="empty-icon">📈</div><div className="empty-text">Enter property data to see pro forma</div></div>
             )}
             {view==='compare' && <Compare props={props}/>}
+            {DETAIL_TABS.map(([id,,Tab])=>view===id && (props[tab].id
+              ? <Tab key={id} p={props[tab]}/>
+              : <div key={id} className="empty"><div className="empty-text">No research for this property</div><div className="empty-sub">Load one from the cloud to see its research</div></div>))}
           </div>
         </div>
       </div>
-      {cloudOpen && <CloudPicker onLoad={loadFromCloud} onClose={()=>setCloudOpen(false)}/>}
+      {cloudOpen && <CloudPicker normalize={normalize} onLoad={loadFromCloud} onClose={()=>setCloudOpen(false)}/>}
     </div>
   );
 }

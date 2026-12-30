@@ -1,6 +1,6 @@
 // Read-only API for the property-analyser DynamoDB table
 // (partition key "id", sort key "version", both strings).
-//   GET /properties                     → {items:[{id, name, type, price, version, versions}]}
+//   GET /properties                     → {items:[...]}, see summary.mjs for the fields
 //                                           one entry per id; version = highest, versions newest first
 //   GET /properties/{id}                → full item, highest version
 //   GET /properties/{id}?version=<v>    → full item, that version
@@ -13,6 +13,7 @@ import { DynamoDBDocumentClient, GetCommand, QueryCommand, ScanCommand } from '@
 import { SSMClient, GetParameterCommand } from '@aws-sdk/client-ssm';
 import { AuthError, createVerifier, googleJwks } from './google-auth.mjs';
 import { VERSION_RE, newestFirst } from './versions.mjs';
+import { LIST_ATTRS, summarize } from './summary.mjs';
 
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,99}$/;
 
@@ -41,16 +42,16 @@ export function createHandler({ authorize, ddb, table }) {
       if (path === '/properties') {
         const rows = await readAll(ddb, ScanCommand, {
           TableName: table,
-          ProjectionExpression: 'id, #v, #n, #t, price',
-          ExpressionAttributeNames: { '#v': 'version', '#n': 'name', '#t': 'type' },
+          // Aliased because several names are reserved words in DynamoDB
+          ProjectionExpression: LIST_ATTRS.map((_, i) => `#a${i}`).join(', '),
+          ExpressionAttributeNames: Object.fromEntries(LIST_ATTRS.map((k, i) => [`#a${i}`, k])),
         });
         const byId = new Map();
         for (const r of rows) byId.set(r.id, [...(byId.get(r.id) || []), r]);
         const items = [...byId.values()].map(group => {
           const versions = newestFirst(group.map(r => r.version));
           const latest = group.find(r => r.version === versions[0]);
-          return { id: latest.id, name: latest.name, type: latest.type, price: latest.price,
-                   version: versions[0], versions };
+          return summarize(latest, versions);
         });
         items.sort((a, b) => String(a.name || a.id).localeCompare(String(b.name || b.id)));
         return json(200, { items });

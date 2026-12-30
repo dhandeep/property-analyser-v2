@@ -21,13 +21,14 @@ browser ──GET + Authorization: Bearer <token>──▶ Lambda function URL �
 | SAM template | `template.yaml` |
 | Upload script | `scripts/put-property.mjs` |
 | Version ordering | `src/versions.mjs` |
+| List rows | `src/summary.mjs` |
 | Tests | `test/*.test.mjs` (`npm test`) |
 
 **API.**
 
 | Request | Returns |
 |---|---|
-| `GET /properties` | `{items:[{id, name, type, price, version, versions}]}`: one entry per property, from its highest version; `versions` is newest first |
+| `GET /properties` | `{items:[…]}`: one entry per property, from its highest version, with its inputs, status, first list price, risk counts and decision (`src/summary.mjs`); `versions` is newest first |
 | `GET /properties/{id}` | The full item (with `_meta`) at the highest version |
 | `GET /properties/{id}?version=<v>` | That version |
 
@@ -133,10 +134,11 @@ node scripts/put-property.mjs --version=v2 ../data/bothell-sfh-103rd.json   # na
 
 The item `id` is the file name without `.json`. The version is `--version=…` if given,
 else a `"version"` field in the file, else the current UTC time (the same for every file in
-one run). So a plain re-upload adds a new version and keeps the old ones; uploading the
-same version again overwrites just that version (point-in-time recovery still has it).
+one run). So a plain re-upload adds a new version and keeps the old ones. A version that
+already exists is skipped, never overwritten.
 Each file must match `data/_template.json`: the same fields, all strings, plus an optional
-`_meta` object and `version`.
+`_meta` object, `version`, and the schema version 2 research groups. A `re_properties_*.json`
+export (`batch-write-item` format) works too; each record keeps its own `id` and `version`.
 
 ### 6. Turn it on in the site
 

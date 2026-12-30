@@ -11,7 +11,9 @@ For a Claude Code session (or you) on the Mac, in a clone of
   **☁ Load from cloud** is hidden.
 - AWS (us-east-1): stack `property-analyser-api`, table `property-analyser` with
   point-in-time recovery on, allowlist in SSM. The budget alert is off (`AlertEmail` not set).
-- The table held 9 properties, one version each, at the time of the deploy.
+- The table holds 9 properties. 5 of them also have a newer schema version 2 record with
+  research groups (status, price history, comps, risk, tax and so on), shown in the site's
+  research tabs. Decisions are read-only: the site can't save.
 
 > **Don't upload `data/*.json` as they are.** Both files are older than the table's
 > versions. An upload is stamped with the current time, so the old data would become the
@@ -28,7 +30,7 @@ What's built:
 | Upload script | `infra/scripts/put-property.mjs` | Uses your local AWS creds; validates against `data/_template.json` |
 | Full deploy guide | `infra/README.md` | Steps 0–6, for a deploy from scratch |
 
-Tests: `cd infra && npm ci && npm test` → 26 pass.
+Tests: `cd infra && npm ci && npm test` → 31 pass.
 
 ## Table
 
@@ -52,9 +54,9 @@ aws sts get-caller-identity            # expect the property-analyser-deploy rol
 
 It can read and add table items but **not delete** them, and it covers this stack, its
 Lambda and logs, and `/property-analyser/*` in SSM. Keep the stack name
-`property-analyser-api`, or the deploy is denied. The first deploy was done with another
-login, so a redeploy with this profile is untested: if an action is denied, add that
-permission to the role rather than going back to root.
+`property-analyser-api`, or the deploy is denied. Updating the
+Lambda with this profile works. If another action is denied, add that permission to the
+role rather than going back to root.
 
 ## Common tasks
 
@@ -66,6 +68,7 @@ Node 22 is keg-only in Homebrew, so put it on the path first:
 cd infra && npm ci
 node scripts/put-property.mjs --dry-run ../data/<file>.json
 node scripts/put-property.mjs ../data/<file>.json
+# A re_properties_*.json export works too. Existing versions are never overwritten.
 
 # Redeploy after changing infra/src or infra/template.yaml
 npm test
