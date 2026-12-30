@@ -83,6 +83,7 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
 .gap-banner .chips{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
 .gap-banner .flag-badge{margin-left:0;font-size:9px;padding:2px 6px}
 .gap-banner details summary{cursor:pointer;color:var(--red)}
+.gap-banner details.good summary{color:var(--accent)}
 .gap-banner ul{margin:4px 0 0 16px;color:var(--text);line-height:1.45}
 .gap-note{margin-bottom:12px;padding:8px 12px;border:1px solid #FF8A3D60;background:#FF8A3D12;border-radius:var(--r);font-size:12px;color:var(--text)}
 .field-inp.auto{background:transparent;border-color:transparent;color:var(--muted);pointer-events:none}
@@ -195,6 +196,9 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
 .r-flags{padding:10px 14px;border:1px solid #FF475760;background:#FF475712;border-radius:var(--r)}
 .r-flags b{color:#FF7A86;font-weight:600}
 .r-flags ol{margin:4px 0 0 18px}
+.r-flags.good{border-color:#00C9A760;background:#00C9A712}
+.r-flags.good b{color:var(--accent)}
+.r-flags+.r-flags{margin-top:8px}
 .alert{margin-bottom:12px;padding:10px 14px;border-radius:var(--r);font-size:13px;font-weight:600;border:1px solid var(--red);background:#FF475726;color:#FFB3BA}
 .alert.warn{border-color:#FFB80080;background:#FFB80014;color:var(--yellow);font-weight:500}
 .r-sec{margin-bottom:22px}
@@ -778,11 +782,13 @@ const mapUrl = p => {
 };
 
 // Shown at the top of Overview: status, warnings, then red flags
+// _meta.red_flags / _meta.green_flags. null = not researched (missing or not a list), [] = none found
+const flagList = (p, k) => Array.isArray(p._meta?.[k]) ? p._meta[k] : null;
 function ResearchSummary({p}) {
-  const flags = Array.isArray(p._meta?.red_flags) ? p._meta.red_flags : [];
+  const flags = flagList(p,'red_flags')||[], greens = flagList(p,'green_flags')||[];
   const s = statusOf(p);
   const map = mapUrl(p), stale = staleResearch(p);
-  if (!s && !flags.length && !p.tax && !map && !stale.length) return null;
+  if (!s && !flags.length && !greens.length && !p.tax && !map && !stale.length) return null;
   const dom = daysOnMarket(p), be = breakEvenAppx(p);
   return (
     <div className="r-sum">
@@ -799,6 +805,7 @@ function ResearchSummary({p}) {
       {s?.note && p.status && <div className="r-note">{s.note}</div>}
       <PastDue p={p}/>
       {flags.length>0 && <div className="r-flags"><b>⚑ Red flags</b><ol>{flags.map((f,i)=><li key={i}>{String(f)}</li>)}</ol></div>}
+      {greens.length>0 && <div className="r-flags good"><b>✓ Green flags</b><ol>{greens.map((f,i)=><li key={i}>{String(f)}</li>)}</ol></div>}
     </div>
   );
 }
@@ -1227,13 +1234,13 @@ function InputPanel({prop:p, scenario, onChange}) {
   const notes = notesByKey(p._meta);
   const nt = k => notes[k];
   const counts = flagCounts(p);
-  const redFlags = Array.isArray(p._meta?.red_flags) ? p._meta.red_flags : [];
+  const redFlags = flagList(p,'red_flags')||[], greenFlags = flagList(p,'green_flags')||[];
   const chips = [['missing','missing'],['guessed','guessed'],['defaulted','defaulted'],['low','low confidence']]
     .filter(([k]) => counts[k]);
   return (
     <div className="inputs-body">
       {p.id && p.version && <div className="cloud-tag" title="Loaded from the cloud">☁ {p.id} · {p.version}</div>}
-      {(chips.length > 0 || redFlags.length > 0) && (
+      {(chips.length > 0 || redFlags.length > 0 || greenFlags.length > 0) && (
         <div className="gap-banner">
           {chips.length > 0 && (
             <div className="chips">
@@ -1245,6 +1252,12 @@ function InputPanel({prop:p, scenario, onChange}) {
             <details>
               <summary>⚑ {redFlags.length} red flag{redFlags.length===1?'':'s'}</summary>
               <ul>{redFlags.map((f,i) => <li key={i}>{String(f)}</li>)}</ul>
+            </details>
+          )}
+          {greenFlags.length > 0 && (
+            <details className="good">
+              <summary>✓ {greenFlags.length} green flag{greenFlags.length===1?'':'s'}</summary>
+              <ul>{greenFlags.map((f,i) => <li key={i}>{String(f)}</li>)}</ul>
             </details>
           )}
         </div>
@@ -1439,7 +1452,6 @@ function PrintSummary({p, r, be, scenario}) {
     window.addEventListener('beforeprint', f); return () => window.removeEventListener('beforeprint', f);
   }, []);
   const s=statusOf(p), sc=SCENARIOS[scenario], pos=r.cf_mo>=0, has=k=>Number.isFinite(parseFloat(p[k]));
-  const flags = Array.isArray(p._meta?.red_flags) ? p._meta.red_flags : [];
   const edits = Object.entries(p._orig||{}), due = p.tax?.past_due;
   const list = kind => Object.entries(p._flags||{}).filter(([,f])=>f.kind===kind).map(([k])=>INPUT_NAME[k]||words(k)).join(', ');
   const src = k => sc && k in sc ? `from the ${scenario} scenario` : p._orig?.[k] ? 'changed by you' : FLAG_TEXT[p._flags?.[k]?.kind];
@@ -1475,8 +1487,11 @@ function PrintSummary({p, r, be, scenario}) {
       <Grid rows={[['Highest price',be.mp==null?'None':fd(be.mp),be.mp==null?'no price gets there':''], ['Lowest rent',be.mr==null?'None':`${fd(be.mr)}/mo`,be.mr==null?'no rent gets there':''],
         ['Lowest down payment',downPct(be.md,pos),be.md!=null?fd(parseFloat(p.price)*be.md/100):pos?'works with no money down':'loses money even with no loan']]}/>
       {!(due>0) && <><h2>Unpaid property tax</h2><p>{!p.tax?'Not researched':due==null?'Not checked':'Paid up'}</p></>}
-      <h2>Red flags{flags.length?` (${flags.length})`:''}</h2>
-      {flags.length ? <ol className={flags.length>8?'long':''}>{flags.map((f,i)=><li key={i}>{String(f)}</li>)}</ol> : <p>{Array.isArray(p._meta?.red_flags)?'None listed':'Not researched'}</p>}
+      {[['Red flags','red_flags'],['Green flags','green_flags']].map(([t,k])=>{
+        const l = flagList(p,k);
+        return <React.Fragment key={k}><h2>{t}{l?.length?` (${l.length})`:''}</h2>
+          {l?.length ? <ol className={l.length>8?'long':''}>{l.map((f,i)=><li key={i}>{String(f)}</li>)}</ol> : <p>{l?'None listed':'Not researched'}</p>}</React.Fragment>;
+      })}
     </div>, document.body);
 }
 
@@ -1635,15 +1650,16 @@ function Compare({props}) {
   const cut = (good, ok, low) => v => low ? (v<=good?'pos':v<=ok?'warn':'neg') : (v>=good?'pos':v>=ok?'warn':'neg');
   const nr = <span className="nf">Not researched</span>;
   const risks = (x, st) => x.p.risk ? Object.values(x.p.risk).filter(k=>k?.status===st).length : null;
-  const reds = x => Array.isArray(x.p._meta?.red_flags) ? x.p._meta.red_flags.length : null;
+  const count = k => x => flagList(x.p,k)?.length ?? null, reds = count('red_flags'), greens = count('green_flags');
   const rows = [
-    // No ★ here: fewer flags can just mean less was checked
+    // No ★ here: flag counts also depend on how much was checked
     {sec:'RESEARCH'},
     {lbl:'Status',f:x=>statusOf(x.p)?<StatusBadge p={x.p}/>:nr},
     {lbl:'Risks flagged',f:x=>risks(x,'flagged')??nr,v:x=>risks(x,'flagged'),tone:v=>v>0?'neg':'',star:false},
     {lbl:'Risks not checked',f:x=>risks(x,'not_checked')??nr,v:x=>risks(x,'not_checked'),tone:v=>v>0?'warn':'',star:false},
     {lbl:'Unpaid tax',f:x=>unpaidTax(!!x.p.tax,x.p.tax?.past_due),v:x=>x.p.tax?.past_due,tone:v=>v>0?'neg':'pos',star:false},
     {lbl:'Red flags',f:x=>reds(x)??nr,v:reds,tone:v=>v>0?'neg':'',star:false},
+    {lbl:'Green flags',f:x=>greens(x)??nr,v:greens,tone:v=>v>0?'pos':'',star:false},
     {sec:'BASICS'},
     {lbl:'Purchase Price',f:x=>fd(parseFloat(x.p.price)||null)},
     {lbl:'Hold (years)',f:x=>x.p.hold||'5'},

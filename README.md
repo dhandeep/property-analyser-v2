@@ -28,6 +28,10 @@ version dropdown. The site only reads; properties are uploaded from your machine
 `infra/scripts/put-property.mjs`. Setup and deploy steps are in [`infra/README.md`](infra/README.md).
 The button only appears once `CLOUD_API` and `GOOGLE_CLIENT_ID` are set in `index.html`.
 
+**🔗 Copy link** makes a link to the cloud properties you have open. It reopens the same
+versions, edited inputs, tab and scenario. Whoever opens it must sign in with an allowed account.
+The link itself holds property IDs, versions and edited inputs, but none of the research.
+
 ### Gaps in loaded data
 Whichever way a property is loaded (paste, file or cloud), fields the data leaves out
 are never copied from the sample properties. Each one is filled and highlighted instead:
@@ -41,7 +45,7 @@ are never copied from the sample properties. Each one is filled and highlighted 
 
 Hover a badge for details and any `_meta.notes` entry for that field. Editing the field,
 or picking a scenario that sets it, clears its badge. A panel above the inputs shows the
-counts and lists `_meta.red_flags`, and the Overview warns when results rely on filled-in values.
+counts and lists `_meta.red_flags` and `_meta.green_flags`, and the Overview warns when results rely on filled-in values.
 
 ### Option D — Enter manually
 Fill in the blue input fields directly. Every field has a tooltip (hover the label).
