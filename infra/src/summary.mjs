@@ -4,7 +4,7 @@
 export const INPUTS = ['name', 'type', 'price', 'arv', 'closing', 'reno', 'hoa_mo', 'yr_built', 'sqft', 'beds',
   'baths', 'dp_pct', 'ir_pct', 'term', 'rent_mo', 'other_mo', 'vac_pct', 'ptax', 'ins', 'mgmt_pct', 'rep_pct',
   'capex_pct', 'landscape', 'other_exp', 'appx_pct', 'hold', 'sell_cost_pct', 'rent_grow_pct', 'exit_cap_pct'];
-export const LIST_ATTRS = ['id', 'version', ...INPUTS, '_meta', 'status', 'price_history', 'risk', 'location', 'decision'];
+export const LIST_ATTRS = ['id', 'version', ...INPUTS, '_meta', 'status', 'price_history', 'risk', 'tax', 'location', 'decision'];
 
 // First asking price of the most recent listing (not of an earlier sale's listing)
 export function firstListPrice(history) {
@@ -33,6 +33,9 @@ export function summarize(item, versions) {
     first_list_price: firstListPrice(item.price_history),
     risks_flagged: count('flagged'),
     risks_not_checked: count('not_checked'),
+    // null past due = not checked; tax_researched false = no tax group at all
+    tax_researched: item.tax != null,
+    tax_past_due: item.tax?.past_due ?? null,
     city: item.location?.city ?? null,
     decision: item.decision?.state ?? null,
   };

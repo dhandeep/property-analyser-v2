@@ -28,7 +28,7 @@ browser ──GET + Authorization: Bearer <token>──▶ Lambda function URL �
 
 | Request | Returns |
 |---|---|
-| `GET /properties` | `{items:[…]}`: one entry per property, from its highest version, with its inputs, status, first list price, risk counts and decision (`src/summary.mjs`); `versions` is newest first |
+| `GET /properties` | `{items:[…]}`: one entry per property, from its highest version, with its inputs, status, first list price, risk counts, unpaid tax (`tax_past_due`: 0 = paid up, null = not checked; `tax_researched` false = not researched) and decision (`src/summary.mjs`); `versions` is newest first |
 | `GET /properties/{id}` | The full item (with `_meta`) at the highest version |
 | `GET /properties/{id}?version=<v>` | That version |
 

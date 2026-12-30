@@ -203,13 +203,18 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
 .flt-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--border);font-size:11px;color:#A9B8C7}
 .flt{max-width:170px;background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:3px;font-size:12px;padding:4px 6px}
 .list-scroll{overflow-x:auto}
-.r-table.list{min-width:1000px}
+.r-table.list{min-width:1040px}
+.r-table.list th,.r-table.list td{padding-left:7px;padding-right:7px}
+.r-table.list .m-ver{max-width:104px;overflow:hidden;text-overflow:ellipsis;display:inline-block;vertical-align:top}
+.th-sort{background:none;border:none;padding:0;color:inherit;font:inherit;cursor:pointer;white-space:nowrap}
+.th-sort:hover,th[aria-sort] .th-sort{color:var(--text)}
+.th-sort:focus-visible{outline:1px solid var(--accent);outline-offset:2px}
 .r-table.list td{overflow-wrap:normal;white-space:nowrap}
 .r-table.list td.nm{white-space:normal}
 .r-table.list tbody tr{cursor:pointer}
 .r-table.list tbody tr:hover,.r-table.list tr.on{background:var(--surface2)}
 .r-table.list tr.dim{opacity:.4;cursor:not-allowed}
-.r-table.list .nm{min-width:190px}
+.r-table.list .nm{min-width:170px}
 .m-ver{font-family:var(--mono);font-size:10px;color:#A9B8C7;background:var(--surface2);border:1px solid var(--border);border-radius:3px;padding:1px 4px;max-width:150px}
 
 /* Deal decisions */
@@ -643,11 +648,52 @@ function PastDue({p}) {
   return v>0 ? <div className="alert">Unpaid property tax: ${Number(v).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}. Confirm it is cleared before any offer.</div> : null;
 }
 
+// Unpaid tax: above 0 is owed, 0 is paid up, null is not checked, no tax group is not researched
+const unpaidTax = (researched, v) => !researched ? <span className="nf">Not researched</span> : v==null ? <span className="nf">Not checked</span>
+  : v>0 ? <span style={{color:'var(--red)'}}>${Number(v).toLocaleString(undefined,{maximumFractionDigits:2})}</span> : 'Paid up';
+
+// Whole calendar days since a date (rounded, so clock changes don't matter). A month alone counts from its last day.
+const ageDays = (s, now=new Date()) => {
+  const d = toDate(s, true);
+  return d ? Math.max(0, Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate())-d)/86400000)) : null;
+};
+// Research that is too old to rely on, as short phrases
+const staleResearch = (p, now=new Date()) => {
+  const s = statusOf(p), out = [], ago = n => `${n} days ago`;
+  if (s?.state==='active' || s?.state==='pending') {
+    const n = ageDays(s.checked, now);
+    if (n==null) out.push('listing status has no check date'); else if (n>1) out.push(`listing status checked ${ago(n)}`);
+  }
+  // Newest estimate per source and kind: one fresh source doesn't make another one fresh
+  const newest = {};
+  for (const e of p.estimates||[]) {
+    const n = ageDays(e.date, now), k = `${words(e.source)} ${e.kind} estimate`;
+    if (n!=null) newest[k] = Math.min(n, newest[k] ?? Infinity);
+  }
+  for (const [k,n] of Object.entries(newest)) if (n>14) out.push(`${k} from ${ago(n)}`);
+  const rents = (p.rent_comps||[]).map(c=>ageDays(c.checked, now)), old = rents.filter(n=>n>14);
+  if (old.length) out.push(`${old.length} of ${rents.length} active rentals checked ${old.length>1&&Math.min(...old)!==Math.max(...old)?'up to ':''}${ago(Math.max(...old))}`);
+  const m = ageDays(p.market?.as_of, now);
+  if (m>90) out.push(`market growth figures from ${ago(m)}`);
+  return out;
+};
+
+// Street address when the name holds one ("Property A" doesn't), else coordinates, else no link
+const mapUrl = p => {
+  const l = p.location||{}, name = String(p.name||'').trim(), has = t => name.toLowerCase().includes(t.toLowerCase());
+  // Add the city and zip only when the name lacks them; the city may carry a note in brackets
+  const town = String(l.city||'').replace(/\s*\(.*/,''), zip = String(l.zip||'');
+  const more = [!has(town) && town, !has(zip) && zip].filter(Boolean).join(' ');
+  const q = /(^|[\s,])\d+\s+[A-Za-z0-9]/.test(name) ? name+(more&&`, ${more}`) : l.lat!=null && l.lng!=null ? `${l.lat},${l.lng}` : null;
+  return q && `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
+};
+
 // Shown at the top of Overview: status, warnings, then red flags
 function ResearchSummary({p}) {
   const flags = Array.isArray(p._meta?.red_flags) ? p._meta.red_flags : [];
   const s = statusOf(p);
-  if (!s && !flags.length && !p.tax) return null;
+  const map = mapUrl(p), stale = staleResearch(p);
+  if (!s && !flags.length && !p.tax && !map && !stale.length) return null;
   const dom = daysOnMarket(p), be = breakEvenAppx(p);
   return (
     <div className="r-sum">
@@ -658,7 +704,9 @@ function ResearchSummary({p}) {
         {s?.checked && <span>checked {s.checked}</span>}
         {be!=null && <span title="Yearly appreciation needed for zero total profit over the hold">breaks even at {be.toFixed(1)}%/yr appreciation</span>}
         <Link url={p._meta?.listing_url}>{/^https:\/\//.test(p._meta?.listing_url||'')?'Listing ↗':null}</Link>
+        {map && <Link url={map}>Map ↗</Link>}
       </div>
+      {stale.length>0 && <div className="alert warn">Out of date: {stale.join(', ')}. Check again before relying on {stale.length===1?'it':'them'}.</div>}
       {s?.note && p.status && <div className="r-note">{s.note}</div>}
       <PastDue p={p}/>
       {flags.length>0 && <div className="r-flags"><b>⚑ Red flags</b><ol>{flags.map((f,i)=><li key={i}>{String(f)}</li>)}</ol></div>}
@@ -829,6 +877,24 @@ function VersionsTab({p}) {
 const DETAIL_TABS = [['price','Price',PriceTab],['comps','Comps',CompsTab],['rent','Rent',RentTab],['risk','Risk',RiskTab],
                      ['taxhoa','Tax & HOA',TaxHoaTab],['notes','Notes',NotesTab],['versions','Versions',VersionsTab]];
 
+// Sortable list columns: value to sort by (null = unknown, always last) and the first click's direction
+const LIST_SORT = {
+  name:[x=>String(x.it.name||x.it.id), 1], price:[x=>x.price, 1], change:[x=>x.ch, 1], cf:[x=>x.r?.cf_mo, -1],
+  irr:[x=>x.r?.irr, -1], ppsf:[x=>x.r?.ppsf||null, 1],
+  risks:[x=>x.it.risks_flagged==null?null:x.it.risks_flagged+(x.it.risks_not_checked||0)/1000, 1], // unchecked only breaks ties
+};
+const LIST_COLS = [[''],['Property','name'],['Status'],['Price','price'],['$ / sq ft','ppsf'],['Since first list','change'],['Cash flow / mo','cf'],
+                   ['IRR','irr'],['Risks','risks'],['Unpaid tax'],['Decision'],['Version']];
+const sortRows = (rows, {key, dir}) => {
+  if (!key) return rows;
+  const f = LIST_SORT[key][0];
+  return [...rows].sort((a,b) => {
+    const x=f(a), y=f(b);
+    if (x==null || y==null) return (x==null)-(y==null);
+    return dir*(typeof x==='string' ? x.localeCompare(y, undefined, {numeric:true}) : x-y);
+  });
+};
+
 function CloudPicker({normalize, onLoad, onClose}) {
   const [items, setItems] = useState(null);
   const [err, setErr] = useState(null);
@@ -837,6 +903,7 @@ function CloudPicker({normalize, onLoad, onClose}) {
   const [ver, setVer] = useState({}); // id → chosen version; default is the highest
   const [busy, setBusy] = useState(false);
   const [flt, setFlt] = useState({status:'', city:'', type:'', decision:''});
+  const [sort, setSort] = useState({key:null, dir:1}); // starts in the API's order
   const btnRef = useRef(null);
 
   const fetchList = () => {
@@ -878,6 +945,11 @@ function CloudPicker({normalize, onLoad, onClose}) {
   const shown = (items||[]).filter(it =>
     (!flt.status || (statusOf(it)?.state||'unknown')===flt.status) && (!flt.city || it.city===flt.city) &&
     (!flt.type || it.type===flt.type) && (!flt.decision || (it.decision||'none')===flt.decision));
+  const rows = sortRows(shown.map(it => {
+    const price = parseFloat(it.price)||null;
+    return {it, price, r: it.inputs ? calc(normalize(it.inputs, 0)) : null, ch: it.first_list_price && price ? price-it.first_list_price : null};
+  }), sort);
+  const sortBy = k => setSort(s => ({key:k, dir: s.key===k ? -s.dir : LIST_SORT[k][1]}));
   const pick = (k, lbl, opts) => (
     <select className="flt" aria-label={lbl} value={flt[k]} onChange={e=>setFlt(f=>({...f,[k]:e.target.value}))}>
       <option value="">{lbl}: all</option>{opts.map(([v,t])=><option key={v} value={v}>{t}</option>)}
@@ -907,25 +979,31 @@ function CloudPicker({normalize, onLoad, onClose}) {
           {items && !items.length && <div className="r-empty">No saved properties yet</div>}
           {items?.length > 0 && !shown.length && <div className="r-empty">No properties match these filters</div>}
           {shown.length > 0 && <div className="list-scroll"><table className="r-table list">
-            <thead><tr>{['','Property','Status','Price','Since first list','Cash flow / mo','Risks','Decision','Version'].map(h=><th key={h}>{h}</th>)}</tr></thead>
-            <tbody>{shown.map(it => {
+            <thead><tr>{LIST_COLS.map(([h,k])=>{
+              const on = k && sort.key===k;
+              return <th key={h} scope="col" aria-sort={on?(sort.dir>0?'ascending':'descending'):undefined}>
+                {k ? <button type="button" className="th-sort" onClick={()=>sortBy(k)}>{h} <span aria-hidden="true">{on?(sort.dir>0?'▲':'▼'):'↕'}</span></button> : h}</th>;
+            })}</tr></thead>
+            <tbody>{rows.map(({it, price, r, ch}) => {
               const on = sel.includes(it.id), full = !on && sel.length >= 4, s = statusOf(it);
-              const r = it.inputs ? calc(normalize(it.inputs, 0)) : null;
-              const price = parseFloat(it.price)||null, ch = it.first_list_price && price ? price-it.first_list_price : null;
               return (
                 <tr key={it.id} className={full?'dim':on?'on':''} onClick={()=>!full&&toggle(it.id)}>
                   <td><input type="checkbox" aria-label={`Select ${it.name||it.id}`} checked={on} disabled={full} onClick={e=>e.stopPropagation()} onChange={()=>toggle(it.id)}/></td>
                   <td className="nm">{it.name || it.id}<div className="sub">{[it.type,it.city].filter(Boolean).join(' · ')}</div></td>
                   <td><StatusBadge p={it}/>{s?.state==='sold'&&s.sold_price!=null&&<div className="sub">for {fd(s.sold_price)}</div>}</td>
                   <td>{price?fd(price):'—'}</td>
-                  <td>{ch==null?<span className="nf">Not known</span>:ch===0?'No change':<span style={{color:ch<0?'var(--accent)':'var(--red)'}}>{diffMoney(ch)} ({(ch/it.first_list_price*100).toFixed(1)}%)</span>}</td>
+                  <td>{fd(r?.ppsf||null)}</td>
+                  <td>{ch==null?<span className="nf">Not known</span>:ch===0?'No change':<span style={{color:ch<0?'var(--accent)':'var(--red)'}}>{diffMoney(ch)}<div className="sub">{(ch/it.first_list_price*100).toFixed(1)}%</div></span>}</td>
                   <td>{r?<span style={{color:r.cf_mo>=0?'var(--accent)':'var(--red)'}}>{fd(r.cf_mo)}</span>:'—'}</td>
+                  <td>{fp(r?.irr)}</td>
                   <td>{it.risks_flagged==null?<span className="nf">Not researched</span>:<>{it.risks_flagged} flagged<div className="sub">{it.risks_not_checked} not checked</div></>}</td>
+                  {/* An API from before these fields existed sends neither: unknown, so a dash */}
+                  <td>{it.tax_researched===undefined?'—':unpaidTax(it.tax_researched, it.tax_past_due)}</td>
                   <td>{DECISION[it.decision]||<span className="nf">Undecided</span>}</td>
                   <td onClick={e=>e.stopPropagation()}>{(it.versions?.length||0)>1
-                    ? <select className="m-ver" aria-label="Version" value={ver[it.id] ?? it.version} onChange={e=>setVer(v=>({...v,[it.id]:e.target.value}))}>
+                    ? <select className="m-ver" aria-label="Version" title={ver[it.id] ?? it.version} value={ver[it.id] ?? it.version} onChange={e=>setVer(v=>({...v,[it.id]:e.target.value}))}>
                         {it.versions.map((v,i)=><option key={v} value={v}>{v}{i===0?' (latest)':''}</option>)}</select>
-                    : <span className="m-ver">{it.version}</span>}</td>
+                    : <span className="m-ver" title={it.version}>{it.version}</span>}</td>
                 </tr>);
             })}</tbody></table></div>}
         </div>
@@ -1460,7 +1538,17 @@ function Compare({props}) {
   // Color means good or bad on its own (same cutoffs as Overview). ★ marks the best of these.
   const sign = v => v>0?'pos':v<0?'neg':'';
   const cut = (good, ok, low) => v => low ? (v<=good?'pos':v<=ok?'warn':'neg') : (v>=good?'pos':v>=ok?'warn':'neg');
+  const nr = <span className="nf">Not researched</span>;
+  const risks = (x, st) => x.p.risk ? Object.values(x.p.risk).filter(k=>k?.status===st).length : null;
+  const reds = x => Array.isArray(x.p._meta?.red_flags) ? x.p._meta.red_flags.length : null;
   const rows = [
+    // No ★ here: fewer flags can just mean less was checked
+    {sec:'RESEARCH'},
+    {lbl:'Status',f:x=>statusOf(x.p)?<StatusBadge p={x.p}/>:nr},
+    {lbl:'Risks flagged',f:x=>risks(x,'flagged')??nr,v:x=>risks(x,'flagged'),tone:v=>v>0?'neg':'',star:false},
+    {lbl:'Risks not checked',f:x=>risks(x,'not_checked')??nr,v:x=>risks(x,'not_checked'),tone:v=>v>0?'warn':'',star:false},
+    {lbl:'Unpaid tax',f:x=>unpaidTax(!!x.p.tax,x.p.tax?.past_due),v:x=>x.p.tax?.past_due,tone:v=>v>0?'neg':'pos',star:false},
+    {lbl:'Red flags',f:x=>reds(x)??nr,v:reds,tone:v=>v>0?'neg':'',star:false},
     {sec:'BASICS'},
     {lbl:'Purchase Price',f:x=>fd(parseFloat(x.p.price)||null)},
     {lbl:'Hold (years)',f:x=>x.p.hold||'5'},
@@ -1502,7 +1590,7 @@ function Compare({props}) {
           if (row.sec) return <tr key={i} className="sec"><td colSpan={active.length+1}>{row.sec}</td></tr>;
           const vals = row.v ? active.map(row.v).filter(v=>Number.isFinite(v)) : [];
           const best = row.better ? Math.max(...vals) : Math.min(...vals);
-          const mark = vals.length>1 && vals.some(v=>v!==best);
+          const mark = row.star!==false && vals.length>1 && vals.some(v=>v!==best);
           return (
             <tr key={i}>
               <td>{row.lbl}</td>

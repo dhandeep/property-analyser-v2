@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { firstListPrice, summarize } from '../src/summary.mjs';
+import { LIST_ATTRS, firstListPrice, summarize } from '../src/summary.mjs';
 import { toItem, toRecords } from '../scripts/put-property.mjs';
 import { readFileSync } from 'node:fs';
 
@@ -29,6 +29,22 @@ test('counts flagged and unchecked risks separately', () => {
     permits: { status: 'not_checked' }, erosion: { status: 'not_checked' } } }, ['1']);
   assert.equal(s.risks_flagged, 1);
   assert.equal(s.risks_not_checked, 2);
+});
+
+test('unpaid tax: owed, paid up, not checked and not researched all differ', () => {
+  const tax = t => { const s = summarize({ id: 'a', version: '1', ...t }, ['1']); return [s.tax_researched, s.tax_past_due]; };
+  assert.deepEqual(tax({ tax: { past_due: 28357.45 } }), [true, 28357.45]);
+  assert.deepEqual(tax({ tax: { past_due: 0 } }), [true, 0]);
+  assert.deepEqual(tax({ tax: { past_due: null } }), [true, null]);
+  assert.deepEqual(tax({ tax: { annual_bill: 5 } }), [true, null]);
+  assert.deepEqual(tax({}), [false, null]);
+  assert.ok(LIST_ATTRS.includes('tax'));
+});
+
+test('the rest of the tax group is not returned', () => {
+  const s = summarize({ id: 'a', version: '1', tax: { past_due: 0, history: [{ tax_year: 2026 }], note: 'x' } }, ['1']);
+  assert.equal('tax' in s, false);
+  assert.doesNotMatch(JSON.stringify(s), /tax_year/);
 });
 
 const base = Object.fromEntries(Object.entries(
