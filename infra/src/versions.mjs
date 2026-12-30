@@ -1,5 +1,5 @@
 // Version strings, ordered so that digit runs compare as numbers:
-//   "2" < "10", "v2" < "v10", "2026-01-05T09:00:00Z" < "2026-12-30T18:05:12Z".
+//   "2" < "10", "v2" < "v10", "2026-01-05T09:00:00.000Z" < "2026-12-29T00:00:00.000Z".
 // DynamoDB sorts the sort key byte by byte ("10" < "9"), so "latest" is picked here.
 
 export const VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._:+-]{0,63}$/;
@@ -25,5 +25,5 @@ export function compareVersions(a, b) {
 
 export const newestFirst = versions => [...versions].sort((a, b) => compareVersions(b, a));
 
-// Default version for an upload: UTC timestamp to the second
-export const timestampVersion = (d = new Date()) => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
+// Default version for an upload: full ISO-8601 UTC, e.g. 2026-12-29T00:00:00.000Z
+export const timestampVersion = (d = new Date()) => d.toISOString();

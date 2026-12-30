@@ -36,7 +36,7 @@ Anything else returns 404 or 405.
 **Which version is "highest".** Digit runs compare as numbers, so `2 < 10`, `v2 < v10`,
 `1.9 < 1.10`, and ISO timestamps order by time. (DynamoDB's own sort-key order is byte by
 byte, where `"10" < "9"`, so the Lambda picks the highest itself.) Uploads default to a UTC
-timestamp such as `2026-12-30T18:05:12Z`, which always sorts correctly.
+timestamp in the same format as `2026-12-29T00:00:00.000Z`, which always sorts correctly.
 
 **Sign-in.** Every request needs `Authorization: Bearer <Google ID token>`. The Lambda
 checks the token's signature against Google's published keys, that it was issued by Google

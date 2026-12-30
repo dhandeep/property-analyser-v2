@@ -3,7 +3,7 @@
 //   node scripts/put-property.mjs ../data/bothell-sfh-103rd.json [more.json ...]
 //   --dry-run          validate and print what would be written, write nothing
 //   --version=<v>      version to write (default: a "version" field in the file,
-//                      else the current UTC time, e.g. 2026-12-30T18:05:12Z)
+//                      else the current UTC time, e.g. 2026-12-29T00:00:00.000Z)
 // The item id is the file name without .json. Each upload adds a new version unless
 // the same version is given again, which overwrites that one.
 
