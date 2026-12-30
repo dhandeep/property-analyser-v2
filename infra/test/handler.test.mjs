@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createHandler } from '../src/index.mjs';
+// index.mjs wires the real verifier at load and refuses to start without a client ID
+process.env.GOOGLE_CLIENT_ID = '1-test.apps.googleusercontent.com';
+const { createHandler } = await import('../src/index.mjs');
+import { AuthError } from '../src/google-auth.mjs';
 import { toItem } from '../scripts/put-property.mjs';
 
 const ITEMS = {
@@ -29,24 +32,42 @@ function fakeDdb() {
   };
 }
 
-const ev = (method, path, passcode = 'right') => ({
+const ev = (method, path, auth = 'Bearer good') => ({
   rawPath: path,
   requestContext: { http: { method } },
-  headers: passcode == null ? {} : { 'x-passcode': passcode },
+  headers: auth == null ? {} : { authorization: auth },
 });
 
+// Token checks are tested in google-auth.test.mjs; here only the outcome matters.
+const authorize = async a => {
+  if (a === 'Bearer good') return { email: 'me@example.com' };
+  if (a === 'Bearer other-user') throw new AuthError(403, 'account not allowed');
+  if (a === 'Bearer boom') throw new Error('JWKS fetch failed');
+  throw new AuthError(401, 'bad token');
+};
 const setup = () => {
   const ddb = fakeDdb();
-  return { ddb, handler: createHandler({ getPasscode: async () => 'right', ddb, table: 'property-analyser' }) };
+  return { ddb, handler: createHandler({ authorize, ddb, table: 'property-analyser' }) };
 };
 const body = r => JSON.parse(r.body);
 
-test('rejects a missing or wrong passcode without touching DynamoDB', async () => {
+test('rejects bad tokens (401) and other accounts (403) without touching DynamoDB', async () => {
   const { ddb, handler } = setup();
-  for (const pc of [null, '', 'wrong', 'righ', 'right ']) {
-    const r = await handler(ev('GET', '/properties', pc));
-    assert.equal(r.statusCode, 401, `passcode ${JSON.stringify(pc)}`);
+  for (const a of [null, '', 'Bearer bad']) {
+    const r = await handler(ev('GET', '/properties', a));
+    assert.equal(r.statusCode, 401, `auth ${JSON.stringify(a)}`);
   }
+  const r = await handler(ev('GET', '/properties', 'Bearer other-user'));
+  assert.equal(r.statusCode, 403);
+  assert.deepEqual(JSON.parse(r.body), { error: 'forbidden' });
+  assert.equal(ddb.calls.length, 0);
+});
+
+test('an auth failure that is not a bad token is a 500, not a 401', async () => {
+  const { ddb, handler } = setup();
+  const orig = console.error; console.error = () => {};
+  try { assert.equal((await handler(ev('GET', '/properties', 'Bearer boom'))).statusCode, 500); }
+  finally { console.error = orig; }
   assert.equal(ddb.calls.length, 0);
 });
 
@@ -88,7 +109,7 @@ test('get: 404 for unknown id, 400 for bad id, 404 for unknown path', async () =
 
 test('DynamoDB errors become a generic 500', async () => {
   const handler = createHandler({
-    getPasscode: async () => 'right', table: 't',
+    authorize, table: 't',
     ddb: { send: async () => { throw new Error('AccessDenied: arn:aws:...'); } },
   });
   const orig = console.error; console.error = () => {};

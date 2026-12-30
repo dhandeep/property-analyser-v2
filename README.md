@@ -22,10 +22,10 @@ No build step. No backend. Open `index.html` in a browser.
 3. Tweak inputs manually as needed
 
 ### Option C — Load from cloud
-Click **☁ Load from cloud**, enter the passcode (asked once per browser), and tick up to 4
+Click **☁ Load from cloud**, sign in with an allowed Google account, and tick up to 4
 saved properties. The site only reads; properties are uploaded from your machine with
 `infra/scripts/put-property.mjs`. Setup and deploy steps are in [`infra/README.md`](infra/README.md).
-The button only appears once `CLOUD_API` is set in `index.html`.
+The button only appears once `CLOUD_API` and `GOOGLE_CLIENT_ID` are set in `index.html`.
 
 ### Gaps in loaded data
 Whichever way a property is loaded (paste, file or cloud), fields the data leaves out
