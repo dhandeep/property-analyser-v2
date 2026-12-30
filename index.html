@@ -433,7 +433,8 @@ const { useState, useMemo, useRef } = React;
 
 // ─── MATH ────────────────────────────────────────────────────────────────────
 function pmt(rate, nper, pv) {
-  if (!rate || !nper) return 0;
+  if (!nper) return 0;
+  if (!rate) return pv/nper; // no interest: equal payments of the loan itself
   return (pv * rate * Math.pow(1+rate, nper)) / (Math.pow(1+rate, nper) - 1);
 }
 function loanBal(ir_pct, term, hold, mp) {
@@ -453,6 +454,7 @@ function irr(flows) {
   }
   return (lo+hi)/2;
 }
+const MAX_HOLD = 100; // years
 function calc(p) {
   const n = v => parseFloat(v)||0;
   const price=n(p.price), dp_pct=n(p.dp_pct), ir=n(p.ir_pct),
@@ -483,8 +485,8 @@ function calc(p) {
   const cf_yr   = noi-ann_pmt;
   const cf_mo   = cf_yr/12;
 
-  // Build 30-yr proforma
-  const all_years = Array.from({length:30},(_,i)=>i+1).map(y=>{
+  // Build the yearly proforma: 30 years, or the whole hold if longer (up to MAX_HOLD)
+  const all_years = Array.from({length:Math.max(30,Math.min(MAX_HOLD,Math.floor(hold)))},(_,i)=>i+1).map(y=>{
     const ry   = gyr*Math.pow(1+rg/100,y-1);
     const ey   = ry*(1-vac/100);
     const exp  = {
@@ -505,9 +507,9 @@ function calc(p) {
             coc:tcash?cfy/tcash:0, vy, capy:vy?noy/vy:0};
   });
   all_years.reduce((s,r)=>(r.cum=s+r.cfy),0);
-  // If sold at end of each year
+  // If sold at end of each year (the table stops at 30)
   let oop_y=tcash, dist_y=0;
-  all_years.forEach((r,i)=>{
+  all_years.slice(0,30).forEach((r,i)=>{
     oop_y  += Math.max(-r.cfy,0);
     dist_y += Math.max(r.cfy,0);
     r.nety  = r.vy*(1-sc/100);
@@ -521,7 +523,7 @@ function calc(p) {
     r.emy   = oop_y ? (r.eqy+dist_y)/oop_y : null;
   });
   const years    = all_years.slice(0,10);
-  const pf_years = all_years.filter(r=>r.y<=10 || r.y%5===0);
+  const pf_years = all_years.filter(r=>r.y<=10 || (r.y<=30 && r.y%5===0));
 
   const hold_years = all_years.slice(0,hold);
   const cum_cf = hold_years.reduce((s,r)=>s+r.cfy,0);
@@ -565,17 +567,17 @@ const fcls = (v, thresholds, inverse=false) => {
 const given = v => Number.isFinite(parseFloat(v));
 const holdYrs = p => parseFloat(p.hold)||5; // same fallback as calc()
 const yrs = n => `${n} year${n===1?'':'s'}`;
-const noRate = p => (parseFloat(p.dp_pct)||0)<100 && !(parseFloat(p.ir_pct)>0);
+const noRate = p => (parseFloat(p.dp_pct)||0)<100 && !(parseFloat(p.ir_pct)>=0); // a typed 0 is a real rate
 const andList = l => l.length<2 ? l.join('') : `${l.slice(0,-1).join(', ')} and ${l[l.length-1]}`;
 const BLANK_COST = [['rent_mo','rent'],['ptax','property tax'],['ins','insurance']];
 // k: 'rate' and 'dp' spoil every result, 'hold' only the ones after a sale, 'blank' leaves results incomplete
 const inputIssues = p => {
   const dp=parseFloat(p.dp_pct)||0, h=holdYrs(p), gone=BLANK_COST.filter(([k])=>!given(p[k])).map(([,l])=>l);
   return [
-    noRate(p) && {k:'rate', text:`${given(p.ir_pct)?`The interest rate is ${parseFloat(p.ir_pct)}%`:'No interest rate is entered'}, but there is a loan. ${parseFloat(p.ir_pct)<0?'':'The model treats that loan as free, with no payments and nothing owed at sale. '}Don't trust these results until you enter a rate.`},
+    noRate(p) && {k:'rate', text:given(p.ir_pct) ? `The interest rate is ${parseFloat(p.ir_pct)}%. These results are wrong until it is 0% or more.` : "No interest rate is entered, but there is a loan. The model counts it as interest-free, so don't trust these results until you enter a rate."},
     dp>100 && {k:'dp', text:`The down payment is ${dp}%, which is more than the price. These results are wrong until it is 100% or less.`},
     dp<0 && {k:'dp', text:`The down payment is ${dp}%. These results are wrong until it is 0% or more.`},
-    h>30 && {k:'hold', text:`The hold is ${h} years, but only 30 years of cash flow are counted. Total profit, out-of-pocket cash and IRR are wrong.`},
+    h>MAX_HOLD && {k:'hold', text:`The hold is ${h} years, but only ${MAX_HOLD} years of cash flow are counted. Total profit, out-of-pocket cash and IRR are wrong.`},
     h<1 && {k:'hold', text:`The hold is ${yrs(h)}. Total profit, out-of-pocket cash and IRR are wrong until it is 1 year or more.`},
     gone.length>0 && {k:'blank', text:`No ${gone.length<3?gone.join(' or '):'rent, property tax or insurance'} entered, so ${gone.length===1?'it is':'they are'} counted as $0. These results are incomplete.`},
   ].filter(Boolean);
@@ -1772,7 +1774,7 @@ function PlainWords({p, r, scenario}) {
       {spoiled(p) ? <p>{has('rate') ? 'Enter an interest rate' : 'Fix the down payment'} to see what this home would cost or earn.</p> : <>
         <p>{noRent && 'No rent is entered. Without it, '}{month}{out.length>0 && ` That leaves out ${andList(out)}, not entered yet.`}</p>
         <p>{Math.round(r.tcash)===0 ? 'The model shows no cash needed up front' : `You need ${fd(r.tcash)} up front`}{given(p.closing)?'.':', before closing costs, which are not entered.'}</p>
-        <p>{has('hold') ? 'Enter a hold of 1 to 30 years to see the total profit or loss.'
+        <p>{has('hold') ? `Enter a hold of 1 to ${MAX_HOLD} years to see the total profit or loss.`
           : Math.abs(r.profit)<500 ? `After ${yrs(h)} and a sale, the model shows about break-even.`
           : `After ${yrs(h)} and a sale, the model shows a ${t} ${r.profit<0?'loss':'profit'}.`}</p></>}
       {top!=null && String(top).trim() && <p>Top red flag: {String(top)}</p>}
@@ -1790,7 +1792,7 @@ function MonthlyMoney({p, r}) {
   const rows = [
     {l:other&&!given(p.rent_mo)?'Other income after vacancy':other?'Rent and other income after vacancy':'Rent after vacancy', x:r.egi/12, none:needRent&&'Not entered',
      sub:[other&&!given(p.rent_mo)&&'Rent not entered', given(p.vac_pct)?`${parseFloat(p.vac_pct)}% vacancy`:'Vacancy not entered'].filter(Boolean).join(', ')},
-    {k:'loan', l:'Loan payment', x:-r.mp, none:nr&&'Needs an interest rate', sub:!nr&&!r.mp?'No loan':''},
+    {k:'loan', l:'Loan payment', x:-r.mp, sub:nr?(given(p.ir_pct)?'The interest rate is below 0%':'No interest rate entered, so interest is not counted'):!r.mp?'No loan':''},
     {k:'tax', l:'Property tax', x:-(parseFloat(p.ptax)||0)/12, none:!given(p.ptax)&&'Not entered'},
     {k:'ins', l:'Insurance', x:-(parseFloat(p.ins)||0)/12, none:!given(p.ins)&&'Not entered'},
     {k:'hoa', l:'HOA', x:-r.hoa_yr/12, none:!given(p.hoa_mo)&&'Not entered'},
@@ -1804,7 +1806,7 @@ function MonthlyMoney({p, r}) {
   const save=rows[rows.length-1], bills=rows.slice(0,-1), left=bills.reduce((s,q)=>s+q.d,0);
   const live=rows.filter(q=>['loan','tax','ins','hoa'].includes(q.k)), liveName=q=>q.k==='loan'?'the loan':q.k==='hoa'?'HOA':q.l.toLowerCase();
   const liveNone=live.filter(q=>q.none).map(liveName), liveIn=live.filter(q=>!q.none&&!(q.k==='loan'&&!r.mp)).map(liveName);
-  const partial = nr ? 'Loan payment not counted' : bills.some(q=>q.none) ? 'Rows without a value are not counted' : '';
+  const partial = nr ? 'Check the interest rate' : bills.some(q=>q.none) ? 'Rows without a value are not counted' : '';
   const dp=parseFloat(p.dp_pct)||0, spoilt=spoiled(p);
   const Row = ({q}) => <tr><td>{q.l}{q.sub && <div className="sub">{q.sub}</div>}</td><td>{q.none ? <span className="nf">{q.none}</span> : fd(q.d)}</td></tr>;
   return (
@@ -1915,22 +1917,22 @@ function Metric({lbl, val, cls='', sub, why}) {
 
 function Metrics({p, r}) {
   const nr=noRate(p), wrong=spoiled(p), pc=v=>`${(Math.abs(v)*100).toFixed(1)}%`, cf=Math.round(r.cf_mo), blankRent=!given(p.rent_mo);
-  const pre = blankRent ? 'No rent is entered, so this counts it as $0. ' : '', free = nr ? 'The loan payment is not counted until you enter an interest rate. ' : '';
+  const pre = blankRent ? 'No rent is entered, so this counts it as $0. ' : '', free = nr ? 'This is wrong until you enter an interest rate of 0% or more. ' : '';
   const tone = c => wrong ? 'warn' : c; // never green while the loan can't be right
   return (
     <div className="metrics-grid">
       <Metric lbl="Monthly Cash Flow" val={fd(r.cf_mo)} cls={tone(r.cf_mo>0?'pos':r.cf_mo>-800?'warn':'neg')}
-        sub={nr?'Loan payment not counted':wrong?'Check the down payment':cf<0?'You pay this much each month':cf>0?'Left over each month':'Breaks even'}
-        why={pre+free+(cf<0?`After all costs${nr?'':', the loan'} and money set aside for repairs, you'd add ${fd(-cf)} a month in the first year.`
-          :cf>0?`After all costs${nr?'':', the loan'} and money set aside for repairs, ${fd(cf)} a month is left in the first year.`:'In the first year, rent and costs cancel out.')}/>
+        sub={nr?'Check the interest rate':wrong?'Check the down payment':cf<0?'You pay this much each month':cf>0?'Left over each month':'Breaks even'}
+        why={pre+free+(cf<0?`After all costs, the loan and money set aside for repairs, you'd add ${fd(-cf)} a month in the first year.`
+          :cf>0?`After all costs, the loan and money set aside for repairs, ${fd(cf)} a month is left in the first year.`:'In the first year, rent and costs cancel out.')}/>
       <Metric lbl="Cap Rate" val={fp(r.cap)} cls={r.cap>=0.05?'pos':r.cap>=0.03?'warn':'neg'} sub="Target ≥ 5%; PNW often 3–4.5%"
         why={pre+(r.cap<0?'First-year costs are more than the rent, even before any loan payment.':`Rent after costs earns ${pc(r.cap)} of the price in the first year, before any loan payment.`)}/>
       <Metric lbl="Cash-on-Cash" val={r.tcash?fp(r.coc):'—'} cls={r.tcash?tone(r.coc>=0.08?'pos':r.coc>=0?'warn':'neg'):''} sub={r.tcash?'Target ≥ 8% for CF investors':'No upfront cash'}
         why={!r.tcash?'This compares cash flow with your upfront cash, and the model has none.':pre+free+(r.coc<0?`In the first year you'd put in another ${pc(r.coc)} of your upfront cash.`:`The first year gives back ${pc(r.coc)} of your upfront cash.`)}/>
       <Metric lbl="NOI" val={fd(r.noi)} sub="Before the loan payment"
         why={pre+`Net operating income: ${fd(r.egi)} of first-year rent after vacancy, minus ${fd(r.toe)} of costs, before the loan.`}/>
-      <Metric lbl="DSCR" val={r.ann_pmt?fx(r.dscr):'—'} cls={r.ann_pmt?(r.dscr>=1.25?'pos':r.dscr>=1.0?'warn':'neg'):''} sub={r.ann_pmt?'Lenders need ≥ 1.25×':nr?'Needs an interest rate':'No loan payment'}
-        why={!r.ann_pmt?`This compares rent after costs with the loan payment. ${nr?'Enter an interest rate to see it.':'There is no loan payment to cover.'}`
+      <Metric lbl="DSCR" val={r.ann_pmt&&!nr?fx(r.dscr):'—'} cls={r.ann_pmt&&!nr?(r.dscr>=1.25?'pos':r.dscr>=1.0?'warn':'neg'):''} sub={r.ann_pmt&&!nr?'Lenders need ≥ 1.25×':nr?'Needs an interest rate':'No loan payment'}
+        why={!r.ann_pmt||nr?`This compares rent after costs with the loan payment. ${nr?'Enter an interest rate to see it.':'There is no loan payment to cover.'}`
           :pre+(r.dscr<=0?'Rent doesn\'t cover the running costs, so nothing is left for the loan payment.':`Rent after costs covers ${(r.dscr*100).toFixed(0)}% of the loan payment.`)}/>
       <Metric lbl="GRM" val={r.gyr?fx(r.grm):'—'} sub={r.gyr?'PNW typical 16–22×':'Needs a rent'}
         why={r.gyr?`Gross rent multiplier: the price equals ${r.grm.toFixed(1)} years of rent, before vacancy and costs.`:'This compares the price with a year of rent. Enter a rent to see it.'}/>
@@ -2048,7 +2050,7 @@ function ProForma({r}) {
 const typedNum = s => { const t=String(s??'').replace(/[$,%\s]/g,''); return t==='' || !Number.isFinite(Number(t)) ? null : Number(t); };
 const numOr = v => v==null || v==='' || !Number.isFinite(Number(v)) ? null : Number(v); // research value, null = not found
 const holdOf = p => parseFloat(p.hold)||5; // same fallback as calc()
-const holdOk = p => holdOf(p)>=1 && holdOf(p)<=30; // calc() only has 30 years of cash flow
+const holdOk = p => holdOf(p)>=1 && holdOf(p)<=MAX_HOLD;
 // New state for a new home, but not while the name or another input is being edited
 const homeKey = p => JSON.stringify([p.id, p.version, p._orig ? p._orig.name?.v ?? p.name : '']);
 const tone = v => v==null ? '' : Math.round(v)>0 ? 'pos' : Math.round(v)<0 ? 'neg' : '';
@@ -2111,7 +2113,7 @@ function WiField({label, value, onChange, unit, error}) {
   );
 }
 const HoldNote = ({p}) => holdOk(p) ? null
-  : <div className="gap-note">Total profit and IRR aren't shown here. They need a hold of 1 to 30 years, and this home's is {holdOf(p)}.</div>;
+  : <div className="gap-note">Total profit and IRR aren't shown here. They need a hold of 1 to {MAX_HOLD} years, and this home's is {holdOf(p)}.</div>;
 const ProfitCells = ({p, x}) => holdOk(p)
   ? <><td className={tone(x.profit)}>{fd(x.profit)}</td><td className={irrTone(x.irr)}>{fp(x.irr)}</td></>
   : <><td><span className="nf">Not shown</span></td><td><span className="nf">Not shown</span></td></>;
@@ -2199,7 +2201,7 @@ const loanError = l => {
   const d=typedNum(l.dp_pct), i=typedNum(l.ir_pct), t=typedNum(l.term);
   if (d==null) return 'Enter a down payment';
   if (d<0||d>100) return 'Down payment must be 0 to 100%';
-  if (d<100 && !(i>0)) return 'Enter a rate'; // calc() treats a 0% loan as free
+  if (d<100 && !(i!=null&&i>=0)) return 'Enter a rate';
   if (d<100 && i>100) return 'Rate must be 100% or less';
   if (d<100 && !(t>0&&t<=50)) return 'Enter a term of 1 to 50 years';
   return null;
@@ -2266,7 +2268,7 @@ function CashReserve({p, r}) {
 function WhatIf({p, r, scenario}) {
   const dp=parseFloat(p.dp_pct)||0, sv=SCENARIOS[scenario];
   if (dp<0||dp>100) return <div className="gap-note">Enter a down payment of 0 to 100% in the inputs to use this tab.</div>;
-  if (dp<100 && !(parseFloat(p.ir_pct)>0)) return <div className="gap-note">Enter an interest rate in the inputs to use this tab. Without one the loan would count as free.</div>;
+  if (noRate(p)) return <div className="gap-note">Enter an interest rate of 0% or more in the inputs to use this tab.</div>;
   const blank = ['rent_mo','closing','ptax','ins'].filter(k=>!Number.isFinite(parseFloat(p[k]))).map(k=>INPUT_NAME[k].toLowerCase());
   return (
     <div>
@@ -2322,7 +2324,7 @@ function Compare({props, own, scenario}) {
     {lbl:'Monthly CF',f:x=>fd(x.r.cf_mo),v:x=>x.r.cf_mo,better:true,tone:v=>v>0?'pos':v>-800?'warn':'neg'},
     {lbl:'NOI',f:x=>fd(x.r.noi),v:x=>x.r.noi,better:true,tone:v=>v<0?'neg':''},
     {lbl:'GRM',f:x=>x.r.gyr?fx(x.r.grm):needs('rent'),v:x=>x.r.grm||null,better:false},
-    {lbl:'DSCR',f:x=>x.r.ann_pmt?fx(x.r.dscr):noRate(x.p)?needs('rate'):'—',v:x=>x.r.ann_pmt?x.r.dscr:null,better:true,tone:cut(1.25,1)},
+    {lbl:'DSCR',f:x=>noRate(x.p)?needs('rate'):x.r.ann_pmt?fx(x.r.dscr):'—',v:x=>x.r.ann_pmt&&!noRate(x.p)?x.r.dscr:null,better:true,tone:cut(1.25,1)},
     {lbl:'1% Rule',f:x=>x.r.one_pct?fp(x.r.one_pct):needs('rent'),v:x=>x.r.one_pct||null,better:true,tone:v=>v>=0.01?'pos':'neg'},
     {lbl:'Break-Even Occ',f:x=>x.r.gyr?fp(x.r.be):needs('rent'),v:x=>x.r.gyr?x.r.be:null,better:false,tone:cut(0.90,0.95,true)},
     {sec:'EXIT'},
