@@ -249,6 +249,31 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
 .val-r{top:50%;height:6px;margin-top:-3px;border-radius:3px;min-width:4px;background:#8FA8FF66}
 .val-d{top:50%;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;background:#8FA8FF;box-shadow:0 0 0 2px var(--surface)}
 
+/* What if tab */
+.wi-row{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end;margin-bottom:12px}
+.wi-field{width:140px}
+.wi-field label{display:block;font-size:11px;color:#A9B8C7;margin-bottom:3px}
+.wi-row .field-inp,.wi-row .btn{min-height:32px}
+.wi-row .btn:disabled{opacity:.6;cursor:not-allowed}
+.wi-row .btn-ghost{color:#A9B8C7}
+.wi-msg{font-size:12px;color:#A9B8C7;align-self:center}
+.wi-sub{font-size:12px;font-weight:600;margin-bottom:8px}
+.wi-out{font-size:14px;margin-bottom:6px}
+.wi-out b,.r-note b.neg{font-family:var(--mono)}
+.wi-out .pos,.wi-row .pos{color:var(--accent)}
+.wi-out .neg,.wi-row .neg,.r-note .neg{color:var(--red)}
+.wi-copy{height:180px;margin-bottom:12px}
+.wi-table td:first-child,.wi-table th:first-child{position:sticky;left:0;z-index:1;background:var(--bg);overflow-wrap:normal}
+.wi-table tr.mine td{background:var(--surface2);font-weight:600}
+.wi-table .wi-cell{width:92px;min-height:32px}
+.r-table.num td.wi-err{white-space:normal;font-family:var(--sans)}
+@media screen and (max-width:768px){
+  .wi-table td:first-child{min-width:104px;max-width:132px}
+  .wi-row .field-inp,.wi-row .btn,.wi-table .wi-cell{min-height:40px}
+  .wi-copy{font-size:16px}
+  .wi-field{width:calc(50% - 6px)}
+}
+
 /* Tooltip */
 [data-tip]{position:relative}
 [data-tip]:hover::after,[data-tip]:focus::after,[data-tip]:has(:focus-visible)::after{content:attr(data-tip);position:absolute;left:0;top:calc(100% + 4px);background:#1C2736;border:1px solid var(--border);color:var(--text);padding:6px 10px;border-radius:var(--r);font-size:10px;white-space:normal;width:220px;z-index:99;line-height:1.4;pointer-events:none}
@@ -632,7 +657,7 @@ async function cloudGet(path) {
 // #p=<id>~<version>&e0=<edits>&tab=1&view=compare&sc=base
 // Holds which properties to load and any edited inputs, never the research itself: opening
 // one needs an allowed Google account. The part after # is not sent to the web server.
-const VIEWS = ['overview','proforma','compare','price','comps','rent','risk','taxhoa','notes','versions'];
+const VIEWS = ['overview','proforma','whatif','compare','price','comps','rent','risk','taxhoa','notes','versions'];
 const canShare = p => !!(p.id && p.version);
 const shareUrl = ({props, tab, view, scenario}) => {
   const q = new URLSearchParams(), list = props.filter(canShare);
@@ -1635,6 +1660,246 @@ function ProForma({r}) {
   );
 }
 
+// ─── WHAT IF TAB ─────────────────────────────────────────────────────────────
+// Tests only: every row re-runs calc() on a copy, so the home's inputs never change.
+const typedNum = s => { const t=String(s??'').replace(/[$,%\s]/g,''); return t==='' || !Number.isFinite(Number(t)) ? null : Number(t); };
+const numOr = v => v==null || v==='' || !Number.isFinite(Number(v)) ? null : Number(v); // research value, null = not found
+const holdOf = p => parseFloat(p.hold)||5; // same fallback as calc()
+const holdOk = p => holdOf(p)>=1 && holdOf(p)<=30; // calc() only has 30 years of cash flow
+// New state for a new home, but not while the name or another input is being edited
+const homeKey = p => JSON.stringify([p.id, p.version, p._orig ? p._orig.name?.v ?? p.name : '']);
+const tone = v => v==null ? '' : Math.round(v)>0 ? 'pos' : Math.round(v)<0 ? 'neg' : '';
+const irrTone = v => v==null ? '' : v>0 ? 'pos' : v<0 ? 'neg' : '';
+
+// Cash flow for each year of the hold. calc().years stops at 10, so later years are differences of
+// cum_cf. That total ignores selling costs: a huge one makes calc() skip its slow IRR search.
+const yearlyCf = (p, r) => {
+  const n = Math.floor(holdOf(p)), out = r.years.slice(0,n).map(y=>y.cfy);
+  const cum = h => calc({...p, hold:String(h), sell_cost_pct:'1000000'}).cum_cf;
+  for (let y=11, prev=n>10?cum(10):0; y<=n; y++) { const c=cum(y); out.push(c-prev); prev=c; }
+  return out;
+};
+// calc() grows the resale value from the purchase price, so a lower offer would also lower the resale.
+// Here the resale stays at the model-price result (r.net_proc).
+const offerAt = (p, r, price) => {
+  const q = {...p, price:String(price)}, o = calc(q), model = parseFloat(p.price);
+  const row = {price, off:(price-model)/model, tcash:o.tcash, cf_mo:o.cf_mo, profit:null, irr:null};
+  if (!holdOk(p)) return row;
+  const equity = r.net_proc-o.bal, flows = [-o.tcash, ...yearlyCf(q,o)];
+  flows[flows.length-1] += equity;
+  return {...row, profit:equity+o.cum_cf-o.tcash, irr:irr(flows)};
+};
+const offText = v => Math.abs(v)<0.00005 ? '0%' : `${v>0?'+':''}${(v*100).toFixed(1)}%`;
+
+// Price cuts since the latest listing, from price_history
+const priceCuts = h => {
+  const ev = [...h].reverse().map((e,i)=>({...e,i})).sort((a,b)=>String(a.date||'').localeCompare(String(b.date||'')) || a.i-b.i);
+  const last = f => ev.reduce((k,e,i)=>f(e)?i:k,-1), at = last(e=>e.event==='listed');
+  const seen = ev.slice(at>=0 ? at : last(e=>e.event==='sold'||e.event==='removed')+1).filter(e=>['listed','price_change'].includes(e.event));
+  const known = seen.map(e=>numOr(e.price)).filter(v=>v!=null), blank = seen.length-known.length;
+  if (!known.length) return null;
+  const cuts = known.slice(1).map((v,i)=>known[i]-v).filter(d=>d>0);
+  return (cuts.length ? `${cuts.length}, ${fd(cuts.reduce((s,d)=>s+d,0))} in total, from ${fd(known[0])}` : 'None found')
+    + (blank ? ` (${blank} price${blank===1?'':'s'} not found)` : '');
+};
+// Research facts for an offer, as [label, text, is it known]
+const offerFacts = p => {
+  const o=p.offer, s=p.status && typeof p.status==='object' ? p.status : null, t=p.tax, h=Array.isArray(p.price_history) ? p.price_history : null;
+  const f = (l, group, v) => [l, !group ? 'Not researched' : v==null ? 'Not found' : v, !!group && v!=null];
+  const lo=numOr(o?.fair_low), hi=numOr(o?.fair_high), lp=numOr(s?.list_price), dom=s && daysOnMarket(p), due=numOr(t?.past_due), sc=numOr(o?.seller_credit);
+  return [
+    f('Fair price range', o, lo!=null&&hi!=null ? (lo===hi ? fd(lo) : `${fd(lo)} to ${fd(hi)}`) : lo!=null ? `${fd(lo)} or more` : hi!=null ? `${fd(hi)} or less` : null),
+    f('List price', s, lp==null ? null : fd(lp)),
+    f('Days on market', s, dom==null ? null : String(dom)),
+    f('Price cuts', h, h && priceCuts(h)),
+    t && due==null ? ['Unpaid property tax','Not checked',false] : f('Unpaid property tax', t, due>0 ? dueText(due) : 'Paid up'),
+    f('Seller credit', o, sc==null ? null : `${fd(sc)}, not counted in these numbers`),
+  ];
+};
+const dueText = v => `$${v.toLocaleString(undefined,{maximumFractionDigits:2})}`;
+
+function WiField({label, value, onChange, unit, error}) {
+  const id = React.useId();
+  return (
+    <div className="wi-field">
+      <label htmlFor={id}>{label}{unit&&` (${unit})`}</label>
+      <input id={id} className="field-inp" type="text" inputMode="decimal" autoComplete="off" value={value} aria-invalid={!!error} onChange={e=>onChange(e.target.value)}/>
+    </div>
+  );
+}
+const HoldNote = ({p}) => holdOk(p) ? null
+  : <div className="gap-note">Total profit and IRR aren't shown here. They need a hold of 1 to 30 years, and this home's is {holdOf(p)}.</div>;
+const ProfitCells = ({p, x}) => holdOk(p)
+  ? <><td className={tone(x.profit)}>{fd(x.profit)}</td><td className={irrTone(x.irr)}>{fp(x.irr)}</td></>
+  : <><td><span className="nf">Not shown</span></td><td><span className="nf">Not shown</span></td></>;
+const dscrText = r => r.ann_pmt ? fx(r.dscr) : 'No loan';
+
+function OfferPlanner({p, r, scenario}) {
+  const [offer, setOffer] = useState('');
+  const [copied, setCopied] = useState(null); // 'ok', or the text itself when the clipboard is blocked
+  const model = parseFloat(p.price), price = typedNum(offer), bad = offer.trim()!=='' && !(price>0);
+  const rows = useMemo(() => [[0,'Model price'],[3,'3% below'],[5,'5% below'],[10,'10% below']]
+    .map(([d,l])=>({l, ...offerAt(p,r,d ? model*(100-d)/100 : model)})), [p,r]);
+  const mine = useMemo(() => price>0 ? {l:'Your offer', ...offerAt(p,r,price)} : null, [p,r,price]);
+  const facts = offerFacts(p), note = p.offer?.note;
+  const held = `Resale is held at the model-price result in every row: ${fd(r.net_proc)} after selling costs, in year ${holdOf(p)}.`;
+  const copy = async () => {
+    const text = [
+      `Offer notes: ${p.name||'Unnamed property'}`,
+      `Offer: ${fd(mine.price)} (${offText(mine.off)} against the model price of ${fd(model)})`,
+      `Upfront cash: ${fd(mine.tcash)}`, `Monthly cash flow: ${fd(mine.cf_mo)}`,
+      ...(holdOk(p) ? [`Total profit over ${holdOf(p)} years: ${fd(mine.profit)}`, `IRR: ${mine.irr==null?'None':fp(mine.irr)}`, held] : ['Total profit and IRR: not shown for this hold']),
+      `Numbers use: ${scenario ? `the ${scenario} scenario` : 'the inputs, no scenario'}`,
+      '', 'From research', ...facts.map(([l,v])=>`${l}: ${v}`), ...(note ? [`Research note: ${note}`] : []),
+    ].join('\n');
+    try { await navigator.clipboard.writeText(text); setCopied('ok'); } catch { setCopied(text); }
+  };
+  return (
+    <Sec t="Offer planner">
+      <div className="r-note">{holdOk(p) && `${held} `}Closing costs and renovation stay the same. Repairs and big replacements are a % of price, so they move with the offer.</div>
+      <div className="wi-row">
+        <WiField label="Your offer" unit="$" value={offer} error={bad} onChange={v=>{setOffer(v);setCopied(null);}}/>
+        <button className="btn btn-ghost" disabled={!mine} onClick={copy}>Copy offer notes</button>
+        <span className="wi-msg" role="status">{bad ? <span className="neg">Enter a price above $0</span> : copied==='ok' ? 'Copied' : copied ? 'Copying is blocked. Select the text below.' : !mine ? 'Type an offer to compare it and copy its notes' : ''}</span>
+      </div>
+      {copied && copied!=='ok' && <textarea className="paste-area wi-copy" readOnly aria-label="Offer notes" value={copied} onFocus={e=>e.target.select()}/>}
+      <div className="pf-scroll"><table className="r-table num wi-table">
+        <thead><tr><th>Offer</th><th>Price</th><th>Against model</th><th>Upfront cash</th><th>Cash flow / mo</th><th>Total profit</th><th>IRR</th></tr></thead>
+        <tbody>{[...rows, ...(mine?[mine]:[])].map(x=>(
+          <tr key={x.l} className={x===mine?'mine':''}><td>{x.l}</td><td>{fd(x.price)}</td><td>{offText(x.off)}</td><td>{fd(x.tcash)}</td><td className={tone(x.cf_mo)}>{fd(x.cf_mo)}</td><ProfitCells p={p} x={x}/></tr>))}</tbody>
+      </table></div>
+      <Facts rows={facts.map(([l,v,ok])=>[l, ok?v:<span className="nf">{v}</span>, l==='Unpaid property tax'&&numOr(p.tax?.past_due)>0?'neg':''])}/>
+      {note && <div className="r-note">Research note: {String(note)}</div>}
+    </Sec>
+  );
+}
+
+const scaled = (p, k, f) => ({[k]:String((parseFloat(p[k])||0)*f)});
+const STRESS = [
+  ['Rate 1 point higher', p=>({ir_pct:String((parseFloat(p.ir_pct)||0)+1)})],
+  ['Rent 10% lower', p=>scaled(p,'rent_mo',0.9)],
+  ['Vacancy 4 points higher', p=>({vac_pct:String(Math.min(100,(parseFloat(p.vac_pct)||0)+4))})],
+  ['Tax and insurance 20% higher', p=>({...scaled(p,'ptax',1.2),...scaled(p,'ins',1.2)})],
+  ['Repairs and big replacements 50% higher', p=>({...scaled(p,'rep_pct',1.5),...scaled(p,'capex_pct',1.5)})],
+];
+function StressTest({p, r, scenario}) {
+  const rows = useMemo(() => [[scenario?`Your inputs, ${scenario} scenario`:'Your inputs', r],
+    ...STRESS.map(([l,f])=>[l, calc({...p,...f(p)})]),
+    ['All of these together', calc(STRESS.reduce((q,[,f])=>({...q,...f(p)}), p))]], [p,r,scenario]);
+  const [bad, setBad] = useState({months:'3', bill:'0', drop:'0'});
+  const set = k => v => setBad(b=>({...b,[k]:v}));
+  const m=typedNum(bad.months), bill=typedNum(bad.bill), drop=typedNum(bad.drop);
+  const err = m==null||m<0||m>12 ? 'Enter 0 to 12 empty months' : bill==null||bill<0 ? 'Enter a repair bill of $0 or more' : drop==null||drop<0||drop>100 ? 'Enter a rent drop of 0 to 100%' : null;
+  // Empty months come on top of normal vacancy
+  const year = useMemo(() => err ? null : calc({...p, ...scaled(p,'rent_mo',1-drop/100), vac_pct:String(Math.min(100,(parseFloat(p.vac_pct)||0)+m/12*100))}).cf_yr-bill, [p,m,bill,drop,err]);
+  return (
+    <Sec t="Stress test">
+      <div className="r-note">A test, not a forecast. Each row changes only what it names, for every year of the hold.</div>
+      <div className="pf-scroll"><table className="r-table num wi-table">
+        <thead><tr><th>Test</th><th>Cash flow / mo</th><th>DSCR</th><th>Total profit</th><th>IRR</th></tr></thead>
+        <tbody>{rows.map(([l,x],i)=><tr key={l} className={i===rows.length-1?'mine':''}><td>{l}</td><td className={tone(x.cf_mo)}>{fd(x.cf_mo)}</td><td>{dscrText(x)}</td><ProfitCells p={p} x={x}/></tr>)}</tbody>
+      </table></div>
+      <div className="wi-sub">A bad first year</div>
+      <div className="wi-row">
+        <WiField label="Empty months" value={bad.months} onChange={set('months')}/>
+        <WiField label="One repair bill" unit="$" value={bad.bill} onChange={set('bill')}/>
+        <WiField label="Rent drop" unit="%" value={bad.drop} onChange={set('drop')}/>
+      </div>
+      <div className="wi-out" role="status">{err ? <span className="neg">{err}</span>
+        : year<0 ? <>Cash you'd need to add that year: <b className="neg">{fd(-year)}</b></> : <>No cash to add that year. Left over: <b className="pos">{fd(year)}</b></>}</div>
+      <div className="r-note">{!err && `Without these, the year comes to ${fd(r.cf_yr)}. `}Empty months are on top of the normal vacancy, and the bill is on top of normal repairs. Upfront cash isn't included.</div>
+    </Sec>
+  );
+}
+
+const loanError = l => {
+  const d=typedNum(l.dp_pct), i=typedNum(l.ir_pct), t=typedNum(l.term);
+  if (d==null) return 'Enter a down payment';
+  if (d<0||d>100) return 'Down payment must be 0 to 100%';
+  if (d<100 && !(i>0)) return 'Enter a rate'; // calc() treats a 0% loan as free
+  if (d<100 && i>100) return 'Rate must be 100% or less';
+  if (d<100 && !(t>0&&t<=50)) return 'Enter a term of 1 to 50 years';
+  return null;
+};
+const LOAN_FIELDS = [['dp_pct','Down payment %'],['ir_pct','Rate %'],['term','Term, years']];
+function LoanOptions({p}) {
+  const [typed, setTyped] = useState([{},{},{}]); // only what was typed, so the rest follows the inputs
+  const now = {dp_pct:String(p.dp_pct??''), ir_pct:String(p.ir_pct??''), term:String(parseFloat(p.term)||30)}, d=parseFloat(now.dp_pct)||0;
+  const start = [now, {...now, dp_pct:String(d<=90?d+10:d-10)}, {...now, term:now.term==='15'?'30':'15'}];
+  const loans = start.map((s,i)=>({...s,...typed[i]}));
+  const res = useMemo(() => loans.map(l => { const err=loanError(l);
+    return err ? {err} : {r:calc({...p, ...Object.fromEntries(LOAN_FIELDS.map(([k])=>[k,String(typedNum(l[k])??'')]))})}; }), [p, JSON.stringify(loans)]);
+  const row = (l, f) => <tr><td>{l}</td>{res.map((x,i)=>x.err ? <td key={i}><span className="nf">—</span></td> : f(x.r,i))}</tr>;
+  const cell = (f, cls) => (x,i) => <td key={i} className={cls?cls(x):''}>{f(x)}</td>;
+  const profit = f => holdOk(p) ? f : (x,i) => <td key={i}><span className="nf">Not shown</span></td>;
+  return (
+    <Sec t="Loan options">
+      <div className="r-note">Loan 1 starts from this home's numbers. The others are examples at the same rate: type the rate you were quoted. Mortgage insurance and loan fees aren't included.</div>
+      <div className="pf-scroll"><table className="r-table num wi-table">
+        <thead><tr><th>Loan</th>{loans.map((_,i)=><th key={i}>Loan {i+1}</th>)}</tr></thead>
+        <tbody>
+          {LOAN_FIELDS.map(([k,l])=><tr key={k}><td>{l}</td>{loans.map((x,i)=><td key={i}><input className="field-inp wi-cell" type="text" inputMode="decimal" autoComplete="off"
+            aria-label={`Loan ${i+1}: ${l}`} value={x[k]} onChange={e=>{const v=e.target.value; setTyped(t=>t.map((o,j)=>j===i?{...o,[k]:v}:o));}}/></td>)}</tr>)}
+          {res.some(x=>x.err) && <tr><td>To fix</td>{res.map((x,i)=><td key={i} className="wi-err">{x.err&&<span className="neg" role="status">{x.err}</span>}</td>)}</tr>}
+          {row('Upfront cash', cell(x=>fd(x.tcash)))}
+          {row('Loan payment / mo', cell(x=>x.ann_pmt?fd(x.mp):'No loan'))}
+          {row('Cash flow / mo', cell(x=>fd(x.cf_mo), x=>tone(x.cf_mo)))}
+          {row('DSCR', cell(dscrText))}
+          {row('Total profit', profit(cell(x=>fd(x.profit), x=>tone(x.profit))))}
+          {row('IRR', profit(cell(x=>fp(x.irr), x=>irrTone(x.irr))))}
+        </tbody>
+      </table></div>
+    </Sec>
+  );
+}
+
+function CashReserve({p, r}) {
+  const [months, setMonths] = useState(6);
+  const gone = k => !Number.isFinite(parseFloat(p[k])), yr = k => (parseFloat(p[k])||0)/12;
+  const parts = [['Loan payment',r.mp],['Property tax',yr('ptax'),gone('ptax')],['Insurance',yr('ins'),gone('ins')],['HOA',parseFloat(p.hoa_mo)||0,gone('hoa_mo')]];
+  const mo = parts.reduce((s,[,v])=>s+v,0), due = numOr(p.tax?.past_due), left = parts.filter(x=>x[2]).map(x=>x[0].toLowerCase());
+  if (gone('closing')) left.push('closing costs');
+  return (
+    <Sec t="Cash reserve">
+      <div className="r-note">Enough to pay the fixed bills with no rent coming in, plus the cash to buy.</div>
+      <div className="wi-row" role="group" aria-label="Months of bills to hold">
+        {[3,6,12].map(n=><button key={n} className={`btn wi-mo ${months===n?'btn-primary':'btn-ghost'}`} aria-pressed={months===n} onClick={()=>setMonths(n)}>{n} months</button>)}
+      </div>
+      <div className="pf-scroll"><table className="r-table num wi-table">
+        <thead><tr><th>Item</th><th>Per month</th><th>{months} months</th></tr></thead>
+        <tbody>
+          {parts.map(([l,v,no])=><tr key={l}><td>{l}</td>{no ? <><td><span className="nf">Not entered</span></td><td><span className="nf">Not entered</span></td></> : <><td>{fd(v)}</td><td>{fd(v*months)}</td></>}</tr>)}
+          <tr><td>Reserve</td><td>{fd(mo)}</td><td>{fd(mo*months)}</td></tr>
+          <tr><td>Upfront cash</td><td></td><td>{fd(r.tcash)}</td></tr>
+          <tr className="mine"><td>Total cash to have ready</td><td></td><td>{fd(mo*months+r.tcash)}</td></tr>
+        </tbody>
+      </table></div>
+      {left.length>0 && <div className="gap-note">The total leaves out {left.join(', ')}: not entered for this home.</div>}
+      <div className="r-note">Unpaid property tax: {!p.tax ? 'Not researched' : due==null ? 'Not checked' : due>0 ? <><b className="neg">{dueText(due)}</b>. Not in the total. Confirm who pays it before any offer.</> : 'Paid up'}</div>
+    </Sec>
+  );
+}
+
+function WhatIf({p, r, scenario}) {
+  const dp=parseFloat(p.dp_pct)||0, sv=SCENARIOS[scenario];
+  if (dp<0||dp>100) return <div className="gap-note">Enter a down payment of 0 to 100% in the inputs to use this tab.</div>;
+  if (dp<100 && !(parseFloat(p.ir_pct)>0)) return <div className="gap-note">Enter an interest rate in the inputs to use this tab. Without one the loan would count as free.</div>;
+  const blank = ['rent_mo','closing','ptax','ins'].filter(k=>!Number.isFinite(parseFloat(p[k]))).map(k=>INPUT_NAME[k].toLowerCase());
+  return (
+    <div>
+      <div className="r-note">Try numbers here without changing this home. Nothing on this tab edits its inputs.{' '}
+        {sv ? <b>Using the {scenario} scenario: rate {sv.ir_pct}%, vacancy {sv.vac_pct}%, appreciation {sv.appx_pct}%, rent growth {sv.rent_grow_pct}%.</b> : 'Using your inputs, with no scenario.'}</div>
+      <GapNote p={p}/>
+      {blank.length>0 && <div className="gap-note">Not entered, so left out of every result: {blank.join(', ')}.</div>}
+      <HoldNote p={p}/>
+      <OfferPlanner p={p} r={r} scenario={scenario}/>
+      <StressTest p={p} r={r} scenario={scenario}/>
+      <LoanOptions p={p}/>
+      <CashReserve p={p} r={r}/>
+    </div>
+  );
+}
+
 // ─── COMPARE TAB ─────────────────────────────────────────────────────────────
 function Compare({props}) {
   const active = props.map((p,i)=>({p,r:calc(p),i})).filter(x=>x.r);
@@ -2092,7 +2357,7 @@ function App() {
             {scenario&&<span className="scen-desc">{scDesc}</span>}
           </div>
           <div className="res-tabs">
-            {[['overview','Overview'],['proforma','30-Yr Pro Forma'],['compare','Compare All'],...(props[tab].id?DETAIL_TABS:[])].map(([id,lbl])=>(
+            {[['overview','Overview'],['proforma','30-Yr Pro Forma'],['whatif','What if'],['compare','Compare All'],...(props[tab].id?DETAIL_TABS:[])].map(([id,lbl])=>(
               <button key={id} className={`res-tab${view===id?' active':''}`} onClick={()=>setView(id)}>{lbl}</button>
             ))}
           </div>
@@ -2106,6 +2371,7 @@ function App() {
               ? <ProForma r={r}/>
               : <div className="empty"><div className="empty-icon">📈</div><div className="empty-text">Enter property data to see pro forma</div></div>
             )}
+            {view==='whatif' && (r ? <WhatIf key={tab+homeKey(props[tab])} p={shown[tab]} r={r} scenario={scenario}/> : <div className="empty"><div className="empty-text">Enter a purchase price to test offers and loans</div></div>)}
             {view==='compare' && <Compare props={shown}/>}
             {DETAIL_TABS.map(([id,,Tab])=>view===id && (props[tab].id
               ? <Tab key={id} p={props[tab]}/>
