@@ -16,16 +16,22 @@
   --mono:'JetBrains Mono',monospace;--sans:'Inter',sans-serif;--r:4px;
 }
 html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--sans);font-size:14px;line-height:1.5}
-#root{display:flex;flex-direction:column;height:100vh}
+#root{display:flex;flex-direction:column;height:100vh;height:100dvh}
 .app-header{padding:12px 24px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:16px;background:var(--bg);flex-shrink:0}
 .logo{font-size:13px;font-weight:600;letter-spacing:.04em;color:var(--accent)}
 .logo-sub{font-size:11px;color:var(--muted)}
+.app{display:flex;flex-direction:column;height:100vh;height:100dvh}
+.phone-only,.view-switch{display:none}
 .app-main{display:grid;grid-template-columns:340px 1fr;flex:1;overflow:hidden}
 .left-panel{border-right:1px solid var(--border);overflow-y:auto;display:flex;flex-direction:column;background:var(--surface)}
 .right-panel{overflow-y:auto;background:var(--bg)}
 
 /* Paste zone */
-.paste-zone{padding:14px 16px;border-bottom:1px solid var(--border);flex-shrink:0}
+.paste-zone{border-bottom:1px solid var(--border);flex-shrink:0}
+.paste-toggle{display:block;width:100%;padding:9px 16px;background:none;border:none;color:#A9B8C7;font-size:12px;font-family:var(--sans);text-align:left;cursor:pointer}
+.paste-body{padding:0 16px 12px}
+.paste-status{padding:6px 16px;border-bottom:1px solid var(--border);flex-shrink:0}
+.paste-status .status{display:inline-block;overflow-wrap:anywhere}
 .zone-label{font-size:10px;font-weight:600;color:var(--muted);letter-spacing:.07em;text-transform:uppercase;margin-bottom:6px}
 .paste-area{width:100%;height:80px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--r);color:var(--text);font-family:var(--mono);font-size:11px;padding:8px;resize:none;outline:none}
 .paste-area:focus{border-color:var(--accent)}
@@ -42,8 +48,9 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
 
 /* Property tabs */
 .prop-tabs{display:flex;border-bottom:1px solid var(--border);flex-shrink:0}
-.prop-tab{padding:7px 14px;font-size:12px;font-weight:500;cursor:pointer;color:var(--muted);border:none;border-bottom:2px solid transparent;background:transparent;white-space:nowrap;flex:1;transition:color .15s,border-color .15s}
+.prop-tab{display:flex;justify-content:center;align-items:center;min-width:0;padding:7px 8px;font-size:12px;font-weight:500;cursor:pointer;color:var(--muted);border:none;border-bottom:2px solid transparent;background:transparent;white-space:nowrap;flex:1 1 0;transition:color .15s,border-color .15s}
 .prop-tab.active{color:var(--text)}
+.prop-tab .nm{overflow:hidden;text-overflow:ellipsis}
 
 /* Inputs */
 .inputs-body{flex:1;overflow-y:auto;padding-bottom:24px}
@@ -51,7 +58,8 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
 .field{display:grid;grid-template-columns:1fr 116px;align-items:center;padding:3px 16px;min-height:28px;gap:8px}
 .field:hover{background:var(--surface2)}
 .field-lbl{font-size:12px;color:var(--muted);cursor:default}
-.field-lbl.has-tip{text-decoration:underline dotted;text-decoration-color:#3a4d60}
+.lbl-btn{background:none;border:none;color:inherit;font:inherit;text-align:left;cursor:pointer;text-decoration:underline dotted;text-decoration-color:#3a4d60}
+.field-note{grid-column:1 / -1;margin-bottom:4px;padding:6px 10px;border-left:2px solid #8FA8FF;background:var(--surface2);color:var(--text);font-size:11px;line-height:1.45;white-space:pre-line;overflow-wrap:anywhere}
 .field-inp{width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:3px;color:var(--text);font-family:var(--mono);font-size:12px;padding:3px 6px;text-align:right;outline:none}
 .field-inp:focus{border-color:var(--accent)}
 /* Data gaps: missing / guessed / defaulted / low-confidence inputs */
@@ -69,8 +77,8 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
 .edit-bar{margin:8px 16px 0;font-size:11px;color:#A9B8C7}
 .edit-bar button,.linkish{background:none;border:none;color:#8FA8FF;cursor:pointer;font-size:11px;font-family:var(--sans);text-decoration:underline;padding:0 2px}
 .flag-badge.low{background:#8FA8FF26;color:#8FA8FF}
-.field-lbl[data-tip]:hover::after{white-space:pre-line}
-.has-note::before{content:'🛈 ';font-size:10px;color:#8FA8FF;text-decoration:none}
+.field-lbl[data-tip]::after{white-space:pre-line}
+.has-note::before{content:'ⓘ ';font-size:10px;color:#8FA8FF;text-decoration:none}
 .gap-banner{margin:10px 16px 4px;padding:8px 10px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface2);font-size:11px;color:var(--muted);display:flex;flex-direction:column;gap:6px}
 .gap-banner .chips{display:flex;flex-wrap:wrap;gap:5px;align-items:center}
 .gap-banner .flag-badge{margin-left:0;font-size:9px;padding:2px 6px}
@@ -132,7 +140,7 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
 .pf-table tr.sec td{position:static;box-shadow:none}
 .pf-table tr.sec td span{position:sticky;left:10px}
 .pf-table td.pf-tip{cursor:help;text-decoration:underline dotted;text-decoration-color:#3a4d60}
-.pf-table td.pf-tip:hover::after{left:auto;right:0;width:200px;white-space:pre-line;text-align:left;font-family:var(--mono)}
+.pf-table td.pf-tip::after{left:auto;right:0;width:200px;white-space:pre-line;text-align:left;font-family:var(--mono)}
 
 /* Compare table */
 .cmp-table{width:100%;border-collapse:collapse;font-size:12px;margin-bottom:20px}
@@ -228,19 +236,66 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
 
 /* Tooltip */
 [data-tip]{position:relative}
-[data-tip]:hover::after{content:attr(data-tip);position:absolute;left:0;top:calc(100% + 4px);background:#1C2736;border:1px solid var(--border);color:var(--text);padding:6px 10px;border-radius:var(--r);font-size:10px;white-space:normal;width:220px;z-index:99;line-height:1.4;pointer-events:none}
+[data-tip]:hover::after,[data-tip]:focus::after,[data-tip]:has(:focus-visible)::after{content:attr(data-tip);position:absolute;left:0;top:calc(100% + 4px);background:#1C2736;border:1px solid var(--border);color:var(--text);padding:6px 10px;border-radius:var(--r);font-size:10px;white-space:normal;width:220px;z-index:99;line-height:1.4;pointer-events:none}
 
 ::-webkit-scrollbar{width:4px;height:4px}
 ::-webkit-scrollbar-thumb{background:var(--border);border-radius:2px}
 ::-webkit-scrollbar-track{background:transparent}
 
 @media(max-width:768px){
-  .app-main{grid-template-columns:1fr;grid-template-rows:auto 1fr}
-  .left-panel{border-right:none;border-bottom:1px solid var(--border);max-height:45vh}
   .exit-grid,.metrics-grid{grid-template-columns:1fr 1fr}
   .deal-grid{grid-template-columns:1fr}
   .val-row{grid-template-columns:1fr 1fr;gap:0 10px}
   .val-t{grid-column:1 / -1;grid-row:2;min-height:22px}
+}
+/* Phone shell: one view at a time (Inputs or Results), switched by the bottom bar.
+   Screen only, so a narrow printed page never hides a view. */
+@media screen and (max-width:768px){
+  .phone-only{display:inline}
+  .desk-only{display:none}
+  .app-header{padding:4px 12px;gap:4px 8px;flex-wrap:wrap}
+  .logo{font-size:12px;white-space:nowrap;margin-right:auto}
+  .hdr-info{display:contents}
+  .hdr-info .linkish{min-height:40px;padding:0 4px;font-size:12px}
+  .hdr-warn{order:3;flex-basis:100%}
+  .hdr-actions{display:contents!important}
+  .hdr-actions .btn{padding:5px 9px}
+  .hdr-actions .status{order:4;flex-basis:100%;overflow-wrap:anywhere}
+  .app-header .btn,.paste-actions .btn,.empty .btn{min-height:40px}
+  .status .x{min-width:40px;min-height:40px;margin:-8px -8px -8px 0}
+  .app-main{display:flex;flex-direction:column;min-height:0}
+  /* The left panel's box is dropped so the property tabs show in both views */
+  .left-panel{display:contents}
+  .prop-tabs{order:-1;background:var(--surface)}
+  .prop-tab{min-height:42px}
+  .paste-zone,.inputs-body{background:var(--surface)}
+  .paste-toggle{min-height:40px}
+  .paste-area,.field-inp{font-size:16px}
+  .show-results .paste-zone,.show-results .inputs-body,.show-inputs .right-panel{display:none}
+  .inputs-body{min-height:0}
+  .right-panel{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+  .res-body{flex:1;min-height:0;overflow-y:auto;padding:14px 12px}
+  .field{grid-template-columns:1fr 136px;padding:2px 12px;min-height:44px}
+  .field-inp{min-height:40px}
+  .field-lbl{display:flex;align-items:center;min-height:40px}
+  .lbl-btn{flex:1;min-height:40px}
+  .flag-badge.edited{min-height:40px;padding:0 8px;font-size:10px}
+  .edit-bar button{min-height:40px;padding:0 8px}
+  .gap-banner summary{padding:12px 0}
+  .scenario-bar{padding:4px 12px;flex-wrap:wrap;gap:4px 6px}
+  .scen-lbl{display:none}
+  .scen-btn{flex:1;min-height:40px;border-radius:20px;font-size:12px;padding:3px 6px}
+  .scen-desc{margin-left:0;flex-basis:100%}
+  .res-tabs{flex-wrap:nowrap;overflow-x:auto}
+  .res-tab{flex-shrink:0;min-height:42px}
+  .view-switch{display:flex;flex-shrink:0;border-top:1px solid var(--border);background:var(--surface);padding-bottom:env(safe-area-inset-bottom)}
+  .view-switch button{flex:1;min-height:48px;background:none;border:none;border-top:2px solid transparent;color:#A9B8C7;font-size:14px;font-weight:500;font-family:var(--sans);cursor:pointer}
+  .view-switch button.active{color:var(--text);border-top-color:var(--accent)}
+}
+/* Phone on its side: too short for fixed bars, so the whole results view scrolls */
+@media screen and (max-width:768px) and (max-height:480px){
+  .right-panel{display:block;overflow-y:auto}
+  .res-body{overflow:visible}
 }
 </style>
 </head>
@@ -949,31 +1004,37 @@ function Chart({years}) {
 }
 
 // ─── FIELD ───────────────────────────────────────────────────────────────────
+// The label is a button when there is a tip: hover shows it, a tap or Enter opens it below the field.
 function Field({label, tip, value, onChange, auto, type='number', placeholder, step, flag, note, scen, edit}) {
-  if (scen!=null) return (
-    <div className="field flag-scen">
-      <span className="field-lbl has-tip" data-tip={`Set by the scenario. Your value (${value||'none'}) is kept. Turn the scenario off to edit it.`}>
-        {label}<span className="flag-badge scen">SCENARIO</span>
-      </span>
-      <input className="field-inp" type="text" value={scen} readOnly/>
-    </div>
-  );
-  const fullTip = [edit && `You changed this. Loaded value: ${edit.was||'none'}`, flag && flag.text, note && `Research note: ${note}`, tip].filter(Boolean).join('\n\n');
+  const id = React.useId();
+  const [open, setOpen] = useState(false);
+  const locked = scen!=null; // the scenario sets this value
+  const fullTip = locked ? `Set by the scenario. Your value (${value||'none'}) is kept. Turn the scenario off to edit it.`
+    : [edit && `You changed this. Loaded value: ${edit.was||'none'}`, flag && flag.text, note && `Research note: ${note}`, tip].filter(Boolean).join('\n\n');
+  const showNote = open && !!fullTip;
+  const text = <>{label}{locked ? <span className="flag-badge scen">SCENARIO</span>
+    : flag && <span className={`flag-badge ${flag.kind}`}>{FLAG_LABEL[flag.kind]}</span>}</>;
   return (
-    <div className={`field${flag?' flag-'+flag.kind:''}`}>
-      <span className={`field-lbl${fullTip?' has-tip':''}${note?' has-note':''}`} data-tip={fullTip||undefined}>
-        {label}{flag && <span className={`flag-badge ${flag.kind}`}>{FLAG_LABEL[flag.kind]}</span>}
-        {edit && <button className="flag-badge edited" aria-label={`Reset ${label} to ${edit.was||'none'}`} onClick={edit.reset}>EDITED ↺</button>}
+    <div className={`field${locked?' flag-scen':flag?' flag-'+flag.kind:''}`}>
+      <span className="field-lbl" data-tip={!showNote && fullTip || undefined}>
+        {fullTip
+          ? <button type="button" id={id+'l'} className={`lbl-btn${note&&!locked?' has-note':''}`} aria-expanded={showNote} aria-controls={showNote?id+'n':undefined} onClick={()=>setOpen(!open)}>{text}</button>
+          : <label id={id+'l'} htmlFor={id}>{text}</label>}
+        {edit && !locked && <button className="flag-badge edited" aria-label={`Reset ${label} to ${edit.was||'none'}`} onClick={edit.reset}>EDITED ↺</button>}
       </span>
       <input
+        id={id}
+        aria-labelledby={id+'l'}
+        aria-describedby={showNote?id+'n':undefined}
         className={`field-inp${auto?' auto':''}`}
-        type={auto ? 'text' : type}
-        value={auto ? (value??'—') : (value??'')}
-        onChange={auto ? undefined : e=>onChange(e.target.value)}
-        readOnly={auto}
+        type={auto||locked ? 'text' : type}
+        value={locked ? scen : auto ? (value??'—') : (value??'')}
+        onChange={auto||locked ? undefined : e=>onChange(e.target.value)}
+        readOnly={auto||locked}
         placeholder={flag?.kind==='missing' ? 'missing' : placeholder}
         step={step}
       />
+      {showNote && <div className="field-note" id={id+'n'}>{fullTip}</div>}
     </div>
   );
 }
@@ -1002,7 +1063,7 @@ function InputPanel({prop:p, scenario, onChange}) {
           {chips.length > 0 && (
             <div className="chips">
               {chips.map(([k,lbl]) => <span key={k} className={`flag-badge ${k}`}>{counts[k]} {lbl}</span>)}
-              <span>· hover a highlighted field for details</span>
+              <span>· select a highlighted label for details</span>
             </div>
           )}
           {redFlags.length > 0 && (
@@ -1309,7 +1370,7 @@ function ProForma({r}) {
                   const cls = row.cls&&val!=null ? row.cls(val)
                             : row.dyn&&val!=null ? (val>0?'pos':val<0?'neg':'') : row.neg?'neg':'';
                   const tip = row.tip ? row.tip(yr) : undefined;
-                  return <td key={yr.y} className={`${cls}${tip?' pf-tip':''}`} data-tip={tip}>{disp}</td>;
+                  return <td key={yr.y} className={`${cls}${tip?' pf-tip':''}`} data-tip={tip} tabIndex={tip?0:undefined}>{disp}</td>;
                 })}
               </tr>
             );
@@ -1392,6 +1453,9 @@ function Compare({props}) {
 }
 
 // ─── APP ─────────────────────────────────────────────────────────────────────
+// Tab text: the street part of an address
+const shortName = n => String(n||'').split(',')[0].trim();
+
 function App() {
   const [start] = useState(() => readWork() || {props:fillSlots([]), tab:0, view:'overview', scenario:null});
   const [props, setProps] = useState(start.props);
@@ -1400,6 +1464,8 @@ function App() {
   const [scenario, setScenario] = useState(start.scenario);
   const [saved, setSaved] = useState('empty');
   const [askClear, setAskClear] = useState(false);
+  const [pane, setPane] = useState('results'); // phones show one of 'inputs' / 'results'; desktop shows both
+  const [pasteOpen, setPasteOpen] = useState(false);
   React.useEffect(() => { setSaved(writeWork({props, tab, view, scenario})); }, [props, tab, view, scenario]);
   const startOver = () => {
     if (!askClear) { setAskClear(true); setTimeout(()=>setAskClear(false), 4000); return; }
@@ -1446,7 +1512,7 @@ function App() {
           setProps(fillSlots(flat.slice(0,SLOTS).map((d,i) => normalize(d, i)))); setTab(0);
           setLoadStatus(st);
         }
-        setView('overview');
+        setView('overview'); setPane('results');
         if (!st.warn) setTimeout(()=>setLoadStatus(x=>x?.warn?x:null), 3000);
       })
       .catch(err => {
@@ -1570,7 +1636,7 @@ function App() {
     } else {
       setProps(fillSlots(items.slice(0,SLOTS).map((d,i) => normalize(d, i)))); setTab(0);
     }
-    setCloudOpen(false); setView('overview'); setStatus(null);
+    setCloudOpen(false); setView('overview'); setPane('results'); setStatus(null);
     setLoadStatus({ok:true, msg:`Loaded ${items.length} from cloud`});
     setTimeout(()=>setLoadStatus(x=>x?.warn?x:null), 3000);
   };
@@ -1584,7 +1650,7 @@ function App() {
       // Accept: array, single object, or {properties:[...]}
       const arr = Array.isArray(data) ? data : data.properties ? data.properties : [data];
       setProps(fillSlots(arr.slice(0,SLOTS).map((d,i) => normalize(d, i)))); setTab(0); setView('overview');
-      setStatus(loadMsg(arr)); setLoadStatus(null);
+      setStatus(loadMsg(arr)); setLoadStatus(null); setPasteOpen(false); setPane('results');
     } catch(e) {
       setStatus({ok:false, msg:`Parse error: ${e.message}`});
     }
@@ -1592,21 +1658,22 @@ function App() {
 
   const shown = props.map(p => withScenario(p, scenario)); // what the results use
   const r = calc(shown[tab]);
+  const loaded = props.filter(p=>parseFloat(p.price)>0).length;
   const sv = SCENARIOS[scenario];
   const scDesc = sv && `Appreciation ${sv.appx_pct}% · Rent +${sv.rent_grow_pct}% · Rate ${sv.ir_pct}% · Vacancy ${sv.vac_pct}% · Exit cap ${sv.exit_cap_pct}%. Your inputs are kept.`;
 
   return (
-    <div style={{display:'flex',flexDirection:'column',height:'100vh'}}>
+    <div className="app">
       {/* Header */}
       <div className="app-header">
         <span className="logo">RE ANALYZER <span className="logo-sub">· PNW</span></span>
-        <span style={{fontSize:11,color:'var(--muted)'}}>
-          {props.filter(p=>parseFloat(p.price)>0).length} propert{props.filter(p=>parseFloat(p.price)>0).length===1?'y':'ies'} loaded
-          {saved==='saved' && ' · saved in this browser'}
-          {saved==='off' && <span style={{color:'var(--yellow)'}}> · not saved: browser storage is off or full</span>}
-          {saved!=='empty' && <> · <button className="linkish" onClick={startOver}>{askClear?'Click again to clear everything':'Start over'}</button></>}
+        <span className="hdr-info" style={{fontSize:11,color:'var(--muted)'}}>
+          <span className="desk-only">{loaded} propert{loaded===1?'y':'ies'} loaded{saved==='saved' && ' · saved in this browser'}</span>
+          {saved==='off' && <span className="hdr-warn" style={{color:'var(--yellow)'}}><span className="desk-only"> · </span>not saved: browser storage is off or full</span>}
+          {saved!=='empty' && <><span className="desk-only"> · </span><button className="linkish" onClick={startOver}>
+            {askClear ? <><span className="desk-only">Click again to clear everything</span><span className="phone-only">Clear all?</span></> : 'Start over'}</button></>}
         </span>
-        <div style={{marginLeft:'auto',display:'flex',alignItems:'center',gap:8}}>
+        <div className="hdr-actions" style={{marginLeft:'auto',display:'flex',alignItems:'center',gap:8}}>
           {loadStatus && (
             <span className={`status ${loadStatus.warn?'status-warn':loadStatus.ok?'status-ok':'status-err'}`}>{loadStatus.msg}{loadStatus.warn&&<button className="x" aria-label="Dismiss" onClick={()=>setLoadStatus(null)}>✕</button>}</span>
           )}
@@ -1615,11 +1682,11 @@ function App() {
             title="Load a saved property JSON from data/ folder. Single file = loads into current tab. Multiple files = loads all."
             onClick={()=>fileInputRef.current?.click()}
           >
-            📂 Load Saved
+            📂 Load<span className="desk-only"> Saved</span>
           </button>
           {CLOUD_API && GOOGLE_CLIENT_ID && (
             <button className="btn btn-ghost" title="Load up to 4 saved properties from the cloud"
-              onClick={()=>setCloudOpen(true)}>☁ Load from cloud</button>
+              onClick={()=>setCloudOpen(true)}>☁ <span className="desk-only">Load from cloud</span><span className="phone-only">Cloud</span></button>
           )}
           <input
             ref={fileInputRef}
@@ -1633,25 +1700,28 @@ function App() {
       </div>
 
       {/* Main */}
-      <div className="app-main">
+      <div className={`app-main show-${pane}`}>
         {/* Left */}
         <div className="left-panel">
           <div className="paste-zone">
-            <div className="zone-label">Paste Claude Research JSON</div>
-            <textarea className="paste-area" placeholder='[{"name":"123 Main...","price":"650000",...}]'
-              value={paste} onChange={e=>{setPaste(e.target.value);setStatus(null)}} spellCheck={false}/>
-            <div className="paste-actions">
-              <button className="btn btn-primary" onClick={parsePaste}>Parse & Load</button>
-              <button className="btn btn-ghost" onClick={()=>{setPaste('');setStatus(null)}}>Clear</button>
-              {status&&<span className={`status ${status.warn?'status-warn':status.ok?'status-ok':'status-err'}`}>{status.msg}</span>}
-            </div>
+            <button className="paste-toggle" aria-expanded={pasteOpen} onClick={()=>setPasteOpen(!pasteOpen)}>{pasteOpen?'▾':'▸'} Paste Claude research JSON</button>
+            {pasteOpen && <div className="paste-body">
+              <textarea className="paste-area" aria-label="Claude research JSON" placeholder='[{"name":"123 Main...","price":"650000",...}]'
+                value={paste} onChange={e=>{setPaste(e.target.value);setStatus(null)}} spellCheck={false}/>
+              <div className="paste-actions">
+                <button className="btn btn-primary" onClick={parsePaste}>Parse & Load</button>
+                <button className="btn btn-ghost" onClick={()=>{setPaste('');setStatus(null)}}>Clear</button>
+              </div>
+            </div>}
           </div>
+          {/* Outside the paste box, so it shows when the box is closed and in both phone views */}
+          {status&&<div className="paste-status"><span className={`status ${status.warn?'status-warn':status.ok?'status-ok':'status-err'}`}>{status.msg}<button className="x" aria-label="Dismiss" onClick={()=>setStatus(null)}>✕</button></span></div>}
           <div className="prop-tabs">
             {props.map((p,i)=>(
               <button key={i} className={`prop-tab${tab===i?' active':''}`}
                 style={{borderBottom:`2px solid ${tab===i?COLORS[i]:'transparent'}`}}
-                onClick={()=>setTab(i)}>
-                {p.name||`Prop ${String.fromCharCode(65+i)}`}
+                title={p.name||undefined} aria-pressed={tab===i} onClick={()=>setTab(i)}>
+                <span className="nm">{shortName(p.name)||`Prop ${String.fromCharCode(65+i)}`}</span>
                 {flagCounts(p).missing ? <span title="Has missing inputs" style={{color:'var(--red)',marginLeft:4}}>⚠</span> : null}
               </button>
             ))}
@@ -1691,6 +1761,12 @@ function App() {
               : <div key={id} className="empty"><div className="empty-text">No research for this property</div><div className="empty-sub">Load one from the cloud to see its research</div></div>))}
           </div>
         </div>
+      </div>
+      {/* Phones only */}
+      <div className="view-switch">
+        {[['inputs','Inputs'],['results','Results']].map(([id,lbl])=>(
+          <button key={id} className={pane===id?'active':''} aria-pressed={pane===id} onClick={()=>setPane(id)}>{lbl}</button>
+        ))}
       </div>
       {cloudOpen && <CloudPicker normalize={normalize} onLoad={loadFromCloud} onClose={()=>setCloudOpen(false)}/>}
     </div>
