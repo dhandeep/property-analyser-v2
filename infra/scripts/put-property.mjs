@@ -18,7 +18,7 @@ const REGION = process.env.AWS_REGION || 'us-east-1';
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,99}$/;
 // Research groups added in schema version 2. All optional.
 const LISTS = ['price_history', 'estimates', 'comps', 'rent_comps', 'sources'];
-const GROUPS = ['status', 'tax', 'offer', 'location', 'risk', 'hoa', 'condition', 'market', 'decision', ...LISTS];
+const GROUPS = ['status', 'tax', 'offer', 'location', 'risk', 'hoa', 'condition', 'market', 'size', 'land', 'decision', ...LISTS];
 const MAX_BYTES = 50_000;
 
 const here = dirname(fileURLToPath(import.meta.url));

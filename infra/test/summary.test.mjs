@@ -56,6 +56,9 @@ test('upload keeps version 2 groups and rejects the wrong shape', () => {
   assert.deepEqual([ok.item.schema_version, ok.item.tax, ok.item.comps], ['2', { past_due: null }, []]);
   assert.match(toItem('a.json', { ...base, comps: {} }, '1').errors.join(), /"comps" must be a list/);
   assert.match(toItem('a.json', { ...base, tax: [] }, '1').errors.join(), /"tax" must be an object/);
+  const land = { ownership: 'own_lot', yard: { usable_sqft: null } }, size = { above_grade_sqft: 1650 };
+  assert.deepEqual([toItem('a.json', { ...base, size, land }, '1').item.size, toItem('a.json', { ...base, size, land }, '1').item.land], [size, land]);
+  assert.match(toItem('a.json', { ...base, land: [] }, '1').errors.join(), /"land" must be an object/);
   assert.match(toItem('a.json', { ...base, nope: 1 }, '1').errors.join(), /unknown field "nope"/);
 });
 

@@ -321,6 +321,12 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
   .wi-field{width:calc(50% - 6px)}
 }
 
+/* Land, size and comps */
+.pill.mis{margin-top:4px}
+.whole.wide .r-table{min-width:1180px}
+.r-table tr.mine td{background:var(--surface2)}
+.county summary{cursor:pointer;font-size:12px;color:#A9B8C7;padding:4px 0;min-height:24px}
+
 /* Tooltip */
 [data-tip]{position:relative}
 [data-tip]:hover::after,[data-tip]:focus::after,[data-tip]:has(:focus-visible)::after{content:attr(data-tip);position:absolute;left:0;top:calc(100% + 4px);background:#1C2736;border:1px solid var(--border);color:var(--text);padding:6px 10px;border-radius:var(--r);font-size:10px;white-space:normal;width:220px;z-index:99;line-height:1.4;pointer-events:none}
@@ -407,7 +413,7 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
   .lbl-btn{flex:1;min-height:40px}
   .flag-badge.edited{min-height:40px;padding:0 8px;font-size:10px}
   .edit-bar button{min-height:40px;padding:0 8px}
-  .gap-banner summary{padding:12px 0}
+  .gap-banner summary,.county summary{padding:12px 0}
   .scenario-bar{padding:4px 12px;flex-wrap:wrap;gap:4px 6px}
   .scen-lbl{display:none}
   .scen-btn{flex:1;min-height:40px;border-radius:20px;font-size:12px;padding:3px 6px}
@@ -782,7 +788,7 @@ async function cloudGet(path) {
 // #p=<id>~<version>&e0=<edits>&tab=1&view=compare&sc=base
 // Holds which properties to load and any edited inputs, never the research itself: opening
 // one needs an allowed Google account. The part after # is not sent to the web server.
-const VIEWS = ['overview','proforma','whatif','compare','check','price','comps','rent','risk','taxhoa','notes','versions'];
+const VIEWS = ['overview','proforma','whatif','compare','check','price','comps','land','rent','risk','taxhoa','notes','versions'];
 const canShare = p => !!(p.id && p.version);
 const shareUrl = ({props, tab, view, scenario}) => {
   const q = new URLSearchParams(), list = props.filter(canShare);
@@ -874,12 +880,12 @@ function Facts({rows}) {
   return <div className="facts">{rows.map(([l,v,c])=>(
     <div key={l} className="fact"><div className="e-lbl">{l}</div><div className={`f-val ${c||''}`}>{v}</div></div>))}</div>;
 }
-function Table({cols, rows, empty='None found'}) {
+function Table({cols, rows, empty='None found', pinned}) { // pinned: the first row is the home itself
   if (!rows.length) return <div className="r-empty">{empty}</div>;
   return (
     <div className="pf-scroll"><table className="r-table">
       <thead><tr>{cols.map(c=><th key={c}>{c}</th>)}</tr></thead>
-      <tbody>{rows.map((r,i)=><tr key={i}>{r.map((c,j)=><td key={j}>{c}</td>)}</tr>)}</tbody>
+      <tbody>{rows.map((r,i)=><tr key={i} className={pinned&&i===0?'mine':undefined}>{r.map((c,j)=><td key={j}>{c}</td>)}</tr>)}</tbody>
     </table></div>
   );
 }
@@ -1076,21 +1082,40 @@ function CompsTab({p}) {
   if (!p.comps) return <NotResearched/>;
   const old = c => c.status==='sold' && olderThanMonths(c.date,6);
   const stale = p.comps.filter(c=>c.used_for_arv && old(c)).length;
-  const psf = (price, sqft) => price>0 && sqft>0 ? price/sqft : null; // null when either is missing
-  const mine = psf(parseFloat(p.price), parseFloat(p.sqft));
+  const psf = perSqft, h = homeSize(p), extra = hasCompExtra(p.comps); // psf: null when either is missing
+  const mine = psf(h.price, h.total);
   const sold = p.comps.filter(c=>c.used_for_arv && c.status==='sold');
-  const ps = sold.map(c=>psf(c.price,c.sqft)).filter(v=>v!=null).sort((a,b)=>a-b), mid = ps.length>>1;
+  const ps = sold.map(c=>psf(c.price,compSize(c).total)).filter(v=>v!=null).sort((a,b)=>a-b), mid = ps.length>>1;
   const median = !ps.length ? null : ps.length%2 ? ps[mid] : (ps[mid-1]+ps[mid])/2;
+  const like = likeForLike(h, sold.map(compSize));
   const gap = v => v==null||mine==null ? NF : <>{diffMoney(v-mine)}{Math.round(v-mine)!==0&&<div className="sub">{v>mine?'+':''}{((v/mine-1)*100).toFixed(1)}%</div>}</>;
+  const opt = (c, k, v) => c[k]===undefined ? NR : size(v); // field never looked up, or looked up and not found
+  // [heading, comp cell, this home's cell, only with the newer comp fields]
+  const cols = [
+    ['Address',(c,z)=><><Link url={c.url}>{val(c.address)}</Link>{extra&&mismatches(h,z).map(m=><div key={m.k}><span className="pill warn mis">{m.t}</span></div>)}</>, <b>This home</b>],
+    ['Status',c=>words(c.status), statusOf(p)?<StatusBadge p={p}/>:NR],
+    ['Type',c=>c.type===undefined?NR:val(c.type), val(h.type), 1],
+    ['Price',c=>money(c.price), money(h.price)],
+    ['$ / sq ft',(c,z)=>money(psf(c.price,z.total)), money(mine)],
+    ['Against this home',(c,z)=>gap(psf(c.price,z.total)), ''],
+    ['$ / above-ground sq ft',(c,z)=>c.above_grade_sqft===undefined?NR:money(psf(c.price,z.above)), h.s?money(psf(h.price,h.above)):NR, 1],
+    ['Above ground',(c,z)=>opt(c,'above_grade_sqft',z.above), h.s?size(h.above):NR, 1],
+    ['Basement',(c,z)=>opt(c,'finished_basement_sqft',z.base), h.s?size(h.base):NR, 1],
+    ['Lot',(c,z)=>opt(c,'lot_sqft',z.lot), h.shared?'Shared land':h.loc?size(h.lot):NR, 1],
+    ['Date',c=><>{val(c.date)}{old(c)&&<span className="pill warn sm">Over 6 months</span>}</>, ''],
+    ['Bed / bath',bedBath, bedBath(p)],
+    ['Sq ft',(c,z)=>size(z.total), size(h.total)],
+    ['Miles',c=>val(c.distance_mi), ''],
+    ['For ARV',c=>c.used_for_arv?<span aria-label="Used for ARV" style={{color:'var(--accent)'}}>✓</span>:'', ''],
+    ['Note',c=>c.note||'', ''],
+  ].filter(c=>extra||!c[3]);
   return (<div>
     <Facts rows={[['ARV input',money(p.arv||null)],['Sales used for ARV',sold.length],['This home, $ / sq ft',money(mine)],
       ...(sold.length?[['Median $ / sq ft, sales used for ARV',<>{money(median)} <span style={{color:'#A9B8C7'}}>({ps.length<sold.length?`${ps.length} of ${sold.length} sales have sq ft`:`${ps.length} sale${ps.length===1?'':'s'}`})</span></>]]:[])]}/>
     {!sold.length && <div className="r-note">No listed sale was used for this value.</div>}
     {stale>0 && <div className="alert warn">{stale} sale{stale===1?'':'s'} used for ARV {stale===1?'is':'are'} over 6 months old. Treat the value as low confidence.</div>}
-    <div className="whole"><Table cols={['Address','Status','Price','$ / sq ft','Against this home','Date','Bed / bath','Sq ft','Miles','For ARV','Note']} rows={p.comps.map(c=>[
-      <Link url={c.url}>{val(c.address)}</Link>, words(c.status), money(c.price), money(psf(c.price,c.sqft)), gap(psf(c.price,c.sqft)),
-      <>{val(c.date)}{old(c)&&<span className="pill warn sm">Over 6 months</span>}</>, bedBath(c),
-      c.sqft==null?NF:c.sqft.toLocaleString(), val(c.distance_mi), c.used_for_arv?<span aria-label="Used for ARV" style={{color:'var(--accent)'}}>✓</span>:'', c.note||''])}/></div>
+    {extra && like!=='yes' && <div className="alert warn">{like==='no' ? 'No like-for-like sale behind this value' : "Can't tell if a like-for-like sale is behind this value: a type or lot size is missing"}</div>}
+    <div className={`whole${extra?' wide':''}`}><Table cols={cols.map(c=>c[0])} pinned={extra} rows={[...(extra?[cols.map(c=>c[2])]:[]), ...p.comps.map(c=>{ const z=compSize(c); return cols.map(k=>k[1](c,z)); })]}/></div>
   </div>);
 }
 
@@ -1206,7 +1231,86 @@ function VersionsTab({p}) {
       {!prev ? <div className="r-empty">First version</div> : ch.length ? <Table cols={['Changed','Before','After']} rows={ch}/> : <div className="r-empty">No changes</div>}</Sec>;
   })}{data.total>MAX_VERSIONS && <div className="r-note">Showing the newest {MAX_VERSIONS} of {data.total} versions.</div>}</div>);
 }
-const DETAIL_TABS = [['check','To check',ToCheckTab],['price','Price',PriceTab],['comps','Comps',CompsTab],['rent','Rent',RentTab],['risk','Risk',RiskTab],
+// ─── LAND, SIZE AND LIKE-FOR-LIKE COMPS ──────────────────────────────────────
+// All worked out here, never stored, and none of it feeds calc().
+const NR = <span className="nf">Not researched</span>;
+const group = (p, k) => plain(p[k]) ? p[k] : null; // null = not researched
+const posNum = v => { const n = v==null||v==='' ? NaN : Number(v); return n>0 ? n : null; }; // sizes and prices: 0 isn't a real value
+const sqftText = v => `${Math.round(v).toLocaleString()} sq ft`;
+const perSqft = (price, sqft) => price>0 && sqft>0 ? price/sqft : null;
+const isDefault = (p, k) => p._flags?.[k]?.kind==='defaulted'; // a filled-in assumption, not a fact about the home
+// The home in the same terms as a comp
+const homeSize = p => {
+  const s=group(p,'size'), l=group(p,'land'), loc=group(p,'location');
+  const above=posNum(s?.above_grade_sqft), base=s?.finished_basement_sqft==null ? null : numOr(s.finished_basement_sqft), foot=posNum(s?.footprint_sqft), lot=posNum(loc?.lot_sqft);
+  const shared=l?.ownership==='shared', own=l?.ownership==='own_lot', open = own && lot!=null && foot!=null && lot>foot ? lot-foot : null;
+  const land=numOr(l?.county_land_value), bldg=numOr(l?.county_building_value), county = land!=null&&bldg!=null&&land+bldg>0 ? land+bldg : null, price=posNum(p.price);
+  return {s, l, loc, price, above, base, foot, lot, shared, own, open, total: above!=null&&base!=null ? above+base : posNum(p.sqft),
+    land, bldg, share: own&&county ? land/county : null, vsPrice: county&&price ? county/price-1 : null,
+    type: isDefault(p,'type') ? null : p.type||null, hoa: isDefault(p,'hoa_mo') ? numOr(group(p,'hoa')?.monthly) : numOr(p.hoa_mo), usable: posNum(l?.yard?.usable_sqft)};
+};
+const compSize = c => {
+  const above=posNum(c.above_grade_sqft), base=c.finished_basement_sqft==null ? null : numOr(c.finished_basement_sqft);
+  return {type:c.type||null, above, base, lot:posNum(c.lot_sqft), hoa:numOr(c.hoa_mo), total: above!=null&&base!=null ? above+base : posNum(c.sqft)};
+};
+const sameType = (a, b) => String(a).toLowerCase()===String(b).toLowerCase();
+const isCondo = t => /condo/i.test(t||'');
+// How a comp differs from the home (h, c from homeSize and compSize)
+const mismatches = (h, c) => {
+  const out=[], pct=(a,b)=>`${a>b?'+':'-'}${Math.abs((a/b-1)*100).toFixed(0)}%`;
+  if (h.type && c.type && !sameType(h.type,c.type)) out.push({k:'type', t:'Different type'});
+  if (!h.shared && !isCondo(h.type) && !isCondo(c.type) && h.lot && c.lot && Math.abs(c.lot/h.lot-1)>0.25) out.push({k:'lot', t:`Lot ${pct(c.lot,h.lot)}`});
+  const [a,b] = c.above&&h.above ? [c.above,h.above] : [c.total,h.total];
+  if (a && b && Math.abs(a/b-1)>0.2) out.push({k:'size', t:`Size ${pct(a,b)}`});
+  if (c.hoa!=null && h.hoa!=null && Math.abs(c.hoa-h.hoa)>200) out.push({k:'hoa', t:`HOA ${diffMoney(c.hoa-h.hoa)}`});
+  return out;
+};
+// Is any ARV sale the same type with a similar lot? 'yes', 'no', or 'unknown' when a type or lot is missing
+const likeForLike = (h, sales) => {
+  const lotCounts = !h.shared && !isCondo(h.type), v = sales.map(c => {
+    if (mismatches(h,c).some(m=>m.k==='type'||m.k==='lot')) return 'no';
+    return !h.type || !c.type || (lotCounts && (!h.lot || !c.lot)) ? 'unknown' : 'yes';
+  });
+  return v.includes('yes') ? 'yes' : v.includes('unknown') ? 'unknown' : 'no';
+};
+// Older comps have none of these fields: their table stays as it was
+const COMP_EXTRA = ['type','lot_sqft','hoa_mo','above_grade_sqft','finished_basement_sqft','footprint_sqft'];
+const hasCompExtra = comps => comps.some(c => COMP_EXTRA.some(k => c?.[k]!==undefined));
+
+const ADD_UNIT = {allowed:['✓ Allowed','ok'], limited:['Limited','warn'], not_allowed:['✕ Not allowed','bad'], not_checked:['? Not checked','unk']};
+const FENCED = {full:'Fully fenced', partial:'Partly fenced', none:'Not fenced'};
+const SLOPE = {flat:'Flat', some:'Some slope', steep:'Steep'};
+const size = v => v==null ? NF : v.toLocaleString();
+function LandTab({p}) {
+  const h=homeSize(p), y=plain(h.l?.yard) ? h.l.yard : null, u=plain(h.l?.add_unit) ? h.l.add_unit : null, pill=ADD_UNIT[u?.status]||ADD_UNIT.not_checked;
+  return (<div>
+    <Sec t="Living space">{h.s ? <>
+      <Facts rows={[['Above ground, sq ft',size(h.above)],['Finished basement, sq ft',size(h.base)],['Total sq ft',size(h.total)],
+        ['Price per sq ft',money(perSqft(h.price,h.total))],['Price per above-ground sq ft',money(perSqft(h.price,h.above))]]}/>
+      {h.s.note && <div className="r-note">{String(h.s.note)}</div>}
+      <div className="r-note">Source: {val(h.s.source)}</div></> : <NotResearched/>}</Sec>
+    <Sec t="Land">{h.l || h.loc ? <>
+      {h.shared && <div className="gap-note">Condo title: the county land value is only an allocation</div>}
+      <Facts rows={[...(h.shared?[]:[['Lot sq ft',h.loc?size(h.lot):NR],['Open lot (includes driveway and setbacks), sq ft',!h.l||!h.s?NR:size(h.open)]]),
+        ['Ownership',!h.l?NR:h.shared?'Shared land':h.own?'Own lot':NF],['Zoning',h.loc?val(h.loc.zoning):NR]]}/></> : <NotResearched/>}</Sec>
+    <Sec t="Yard">{y ? <>
+      <Facts rows={[['Usable yard, sq ft',h.usable==null?<span className="nf">Not measured</span>:size(h.usable)],['Private',y.private==null?NF:y.private?'Yes':'No'],['Fenced',y.fenced==null?NF:FENCED[y.fenced]||String(y.fenced)],['Slope',y.slope==null?NF:SLOPE[y.slope]||String(y.slope)]]}/>
+      {y.note && <div className="r-note">{String(y.note)}</div>}</> : <NotResearched/>}</Sec>
+    <Sec t="Add a unit">{u ? <>
+      <div className="r-note"><span className={`pill ${pill[1]}`}>{pill[0]}</span> {u.detail==null&&pill===ADD_UNIT.not_checked?'':val(u.detail)}</div>
+      <div className="r-note">Source: {val(u.source)}</div></> : <NotResearched/>}</Sec>
+    <Sec t="County values">{h.l ? <details className="county"><summary>Cross-check only</summary>
+      <Facts rows={[['Land',money(h.land)],['Building (remainder after land)',money(h.bldg)],...(h.shared?[]:[['Land share',h.share==null?NF:`${(h.share*100).toFixed(0)}%`]]),
+        ['County total against price',h.vsPrice==null?NF:`${h.vsPrice>0?'+':''}${(h.vsPrice*100).toFixed(1)}%`],['Tax year',val(h.l.tax_year)]]}/></details> : <NotResearched/>}</Sec>
+  </div>);
+}
+// One line for the printed page
+const landLine = p => {
+  const h=homeSize(p), t=(grp,v,none='not found')=>!grp?'not researched':v==null?none:sqftText(v), shared='shared land';
+  return `Total ${h.total==null?'not found':sqftText(h.total)}. Above ground ${t(h.s,h.above)}. Lot ${h.shared?shared:t(h.loc,h.lot)}. Open lot (includes driveway and setbacks) ${h.shared?shared:t(h.l&&h.s,h.open)}. Usable yard ${t(plain(h.l?.yard),h.usable,'not measured')}.`;
+};
+
+const DETAIL_TABS = [['check','To check',ToCheckTab],['price','Price',PriceTab],['comps','Comps',CompsTab],['land','Land and size',LandTab],['rent','Rent',RentTab],['risk','Risk',RiskTab],
                      ['taxhoa','Tax & HOA',TaxHoaTab],['notes','Notes',NotesTab],['versions','Versions',VersionsTab]];
 
 // Sortable list columns: value to sort by (null = unknown, always last) and the first click's direction
@@ -1887,6 +1991,8 @@ function PrintSummary({p, r, be, scenario}) {
       <Grid rows={[inp('Price','price',fd), inp('Down payment','dp_pct',pct,fd(r.dp)), inp('Interest rate','ir_pct',pct,`${parseFloat(p.term)||30}-year loan`),
         inp('Monthly rent','rent_mo',fd), inp('Rent growth','rent_grow_pct',v=>`${v}% a year`), inp('Appreciation','appx_pct',v=>`${v}% a year`),
         ['Hold', `${parseFloat(p.hold)||5} years`, parseFloat(p.hold)?src('hold'):'none entered, 5 assumed']]}/>
+      <h2>Land and size</h2>
+      <p>{landLine(p)}</p>
       <h2>Key results</h2>
       <Grid rows={[['Monthly cash flow',fd(r.cf_mo),'first year'], ['Cap rate',fp(r.cap)], ['Cash-on-cash return',r.tcash?fp(r.coc):'—',r.tcash?'first year':'no upfront cash'],
         ['DSCR',r.ann_pmt?fx(r.dscr):'—',r.ann_pmt?'income ÷ loan payments':'no loan payments'], ['Total profit',fd(r.profit),'after sale at the end of the hold'], ['IRR',fp(r.irr),'yearly return over the hold']]}/>
@@ -2287,7 +2393,7 @@ function WhatIf({p, r, scenario}) {
 
 // ─── COMPARE TAB ─────────────────────────────────────────────────────────────
 function Compare({props, own, scenario}) {
-  const active = props.map((p,i)=>({p,r:calc(p),i,bad:spoiled(p)})).filter(x=>x.r);
+  const active = props.map((p,i)=>({p,r:calc(p),i,bad:spoiled(p),h:homeSize(p)})).filter(x=>x.r);
   if (!active.length) return (
     <div className="empty">
       <div className="empty-icon">📊</div>
@@ -2311,6 +2417,12 @@ function Compare({props, own, scenario}) {
     {lbl:'Unpaid tax',f:x=>unpaidTax(!!x.p.tax,x.p.tax?.past_due),v:x=>x.p.tax?.past_due,tone:v=>v>0?'neg':'pos',star:false},
     {lbl:'Red flags',f:x=>reds(x)??nr,v:reds,tone:v=>v>0?'neg':'',star:false},
     {lbl:'Green flags',f:x=>greens(x)??nr,v:greens,tone:v=>v>0?'pos':'',star:false},
+    {sec:'LAND AND SIZE'},
+    {lbl:'Lot (sq ft)',f:x=>x.h.shared?'Shared land':x.h.loc?size(x.h.lot):nr},
+    {lbl:'Open lot (includes driveway and setbacks)',f:x=>x.h.shared?'Shared land':x.h.l&&x.h.s?size(x.h.open):nr},
+    {lbl:'Above-ground sq ft',f:x=>x.h.s?size(x.h.above):nr},
+    {lbl:'Price per above-ground sq ft',f:x=>x.h.s?money(perSqft(x.h.price,x.h.above)):nr},
+    {lbl:'Usable yard (sq ft)',f:x=>!plain(x.h.l?.yard)?nr:x.h.usable==null?<span className="nf">Not measured</span>:size(x.h.usable)},
     {sec:'BASICS'},
     {lbl:'Purchase Price',f:x=>fd(parseFloat(x.p.price)||null)},
     {lbl:'Hold (years)',f:x=>holdYrs(x.p)},
