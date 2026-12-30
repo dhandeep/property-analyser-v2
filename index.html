@@ -65,6 +65,9 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
 .flag-badge.defaulted{background:#FFB80026;color:var(--yellow)}
 .field.flag-scen .field-inp{border-color:var(--accent);border-style:dashed;color:var(--muted)}
 .flag-badge.scen{background:#00C9A726;color:var(--accent)}
+.flag-badge.edited{background:#E4ECF426;color:var(--text);border:none;cursor:pointer;font-family:var(--sans)}
+.edit-bar{margin:8px 16px 0;font-size:11px;color:#A9B8C7}
+.edit-bar button,.linkish{background:none;border:none;color:#8FA8FF;cursor:pointer;font-size:11px;font-family:var(--sans);text-decoration:underline;padding:0 2px}
 .flag-badge.low{background:#8FA8FF26;color:#8FA8FF}
 .field-lbl[data-tip]:hover::after{white-space:pre-line}
 .has-note::before{content:'🛈 ';font-size:10px;color:#8FA8FF;text-decoration:none}
@@ -411,7 +414,7 @@ const FIELD_ALIAS = {
   exit_cap_rate_pct:'exit_cap_pct', exit_cap_rate:'exit_cap_pct', property_type:'type',
 };
 // Other names normalize() reads; everything else is carried through as is
-const CONSUMED = new Set(['name_address','address','property','section_a_basics','section_c_income','section_d_expenses','section_f_exit','_flags']);
+const CONSUMED = new Set(['name_address','address','property','section_a_basics','section_c_income','section_d_expenses','section_f_exit','_flags','_orig']);
 const FLAG_LABEL = {missing:'MISSING', guessed:'GUESS', defaulted:'DEFAULT', low:'LOW'};
 const flagCounts = p => Object.values(p._flags||{}).reduce((c,f)=>(c[f.kind]=(c[f.kind]||0)+1,c),{});
 const withoutFlags = (p, keys) => {
@@ -424,6 +427,44 @@ const withoutFlags = (p, keys) => {
 // _meta.notes keyed by internal field name
 const notesByKey = meta => Object.fromEntries(
   Object.entries(meta?.notes || {}).map(([k,v]) => [FIELD_ALIAS[k] || k, String(v)]));
+
+// ─── SAVED WORK (this browser only) ──────────────────────────────────────────
+// Properties, edits and the chosen scenario survive a reload. The sign-in token is never stored.
+const SAVE_KEY = 'pa_work_v1';
+const readWork = () => {
+  try {
+    const w = JSON.parse(localStorage.getItem(SAVE_KEY));
+    if (!Array.isArray(w?.props)) return null;
+    const props = fillSlots(w.props.slice(0,SLOTS).map((p,i) => {
+      const b = blank(i);
+      const ok = p && typeof p==='object' && Object.keys(b).every(k => p[k]==null || typeof p[k]==='string');
+      return ok ? {...b, ...p} : null;
+    }));
+    return {props, tab: w.tab>=0 && w.tab<SLOTS ? Math.floor(w.tab) : 0, view: typeof w.view==='string' ? w.view : 'overview',
+            scenario: Object.hasOwn(SCENARIOS, w.scenario) ? w.scenario : null};
+  } catch { return null; }
+};
+const EMPTY_WORK = JSON.stringify(fillSlots([]));
+// Returns 'saved', 'empty' (nothing to keep) or 'off' (storage blocked or full)
+const writeWork = w => {
+  try {
+    if (JSON.stringify(w.props)===EMPTY_WORK && !w.scenario) { localStorage.removeItem(SAVE_KEY); return 'empty'; }
+    localStorage.setItem(SAVE_KEY, JSON.stringify(w)); return 'saved';
+  } catch { return 'off'; }
+};
+// Remember the loaded value (and its data-gap flag) the first time a field is edited
+const editField = (p, k, v) => {
+  const n = withoutFlags({...p,[k]:v}, [k]);
+  if (!p._orig) return n; // typed in by hand: nothing to go back to
+  const orig = p._orig[k] || {v:p[k], flag:p._flags?.[k]};
+  return v===orig.v ? resetFields({...n, _orig:{...p._orig,[k]:orig}}, [k]) : {...n, _orig:{...p._orig,[k]:orig}};
+};
+const resetFields = (p, keys) => {
+  const n = {...p, _orig:{...p._orig}, _flags:{...p._flags}};
+  keys.forEach(k => { const o=n._orig[k]; n[k]=o.v; if (o.flag) n._flags[k]=o.flag; delete n._orig[k]; });
+  if (!Object.keys(n._flags).length) delete n._flags;
+  return n;
+};
 
 // ─── CLOUD (read-only) ───────────────────────────────────────────────────────
 // Both are public, not secrets. Empty = cloud disabled (button hidden).
@@ -885,7 +926,7 @@ function Chart({years}) {
 }
 
 // ─── FIELD ───────────────────────────────────────────────────────────────────
-function Field({label, tip, value, onChange, auto, type='number', placeholder, step, flag, note, scen}) {
+function Field({label, tip, value, onChange, auto, type='number', placeholder, step, flag, note, scen, edit}) {
   if (scen!=null) return (
     <div className="field flag-scen">
       <span className="field-lbl has-tip" data-tip={`Set by the scenario. Your value (${value||'none'}) is kept. Turn the scenario off to edit it.`}>
@@ -894,11 +935,12 @@ function Field({label, tip, value, onChange, auto, type='number', placeholder, s
       <input className="field-inp" type="text" value={scen} readOnly/>
     </div>
   );
-  const fullTip = [flag && flag.text, note && `Research note: ${note}`, tip].filter(Boolean).join('\n\n');
+  const fullTip = [edit && `You changed this. Loaded value: ${edit.was||'none'}`, flag && flag.text, note && `Research note: ${note}`, tip].filter(Boolean).join('\n\n');
   return (
     <div className={`field${flag?' flag-'+flag.kind:''}`}>
       <span className={`field-lbl${fullTip?' has-tip':''}${note?' has-note':''}`} data-tip={fullTip||undefined}>
         {label}{flag && <span className={`flag-badge ${flag.kind}`}>{FLAG_LABEL[flag.kind]}</span>}
+        {edit && <button className="flag-badge edited" aria-label={`Reset ${label} to ${edit.was||'none'}`} onClick={edit.reset}>EDITED ↺</button>}
       </span>
       <input
         className={`field-inp${auto?' auto':''}`}
@@ -917,7 +959,9 @@ function Field({label, tip, value, onChange, auto, type='number', placeholder, s
 function InputPanel({prop:p, scenario, onChange}) {
   const r = calc(withScenario(p, scenario));
   // Editing a field means it's now your value: drop its gap flag
-  const s = k => v => onChange(withoutFlags({...p,[k]:v}, [k]));
+  const s = k => v => onChange(editField(p, k, v));
+  const edited = Object.keys(p._orig||{});
+  const ed = k => p._orig?.[k] && {was:p._orig[k].v, reset:()=>onChange(resetFields(p,[k]))};
   const af = v => v!=null&&v!=='' ? fd(v) : '—';
   const ap = v => v!=null&&v!=='' ? fp(v) : '—';
   const fl = k => p._flags?.[k];
@@ -946,53 +990,55 @@ function InputPanel({prop:p, scenario, onChange}) {
           )}
         </div>
       )}
+      {edited.length > 0 && <div className="edit-bar">You changed {edited.length} loaded value{edited.length===1?'':'s'}.
+        <button onClick={()=>onChange(resetFields(p, edited))}>Reset all</button></div>}
       <div className="sec-head">A — Property</div>
-      <Field label="Name" type="text" value={p.name} onChange={s('name')} flag={fl('name')} note={nt('name')} placeholder="123 Main St"/>
-      <Field label="Type" type="text" value={p.type} onChange={s('type')} flag={fl('type')} note={nt('type')} placeholder="SFH / Condo / MFH"/>
-      <Field label="Purchase Price $" tip="Agreed or listed price" value={p.price} onChange={s('price')} flag={fl('price')} note={nt('price')} placeholder="650000"/>
-      <Field label="Closing Costs $" tip="Typically ~2% of price in WA" value={p.closing} onChange={s('closing')} flag={fl('closing')} note={nt('closing')} placeholder="13000"/>
-      <Field label="Renovation $" tip="One-time upfront; 0 if move-in ready" value={p.reno} onChange={s('reno')} flag={fl('reno')} note={nt('reno')} placeholder="0"/>
-      <Field label="HOA Monthly $" tip="0 for SFH with no HOA" value={p.hoa_mo} onChange={s('hoa_mo')} flag={fl('hoa_mo')} note={nt('hoa_mo')} placeholder="0"/>
-      <Field label="Year Built" value={p.yr_built} onChange={s('yr_built')} flag={fl('yr_built')} note={nt('yr_built')} placeholder="2005"/>
-      <Field label="Sq Ft" value={p.sqft} onChange={s('sqft')} flag={fl('sqft')} note={nt('sqft')} placeholder="1800"/>
-      <Field label="Beds" type="number" value={p.beds} onChange={s('beds')} flag={fl('beds')} note={nt('beds')} placeholder="3"/>
-      <Field label="Baths" type="number" value={p.baths} onChange={s('baths')} flag={fl('baths')} note={nt('baths')} placeholder="2" step="0.5"/>
+      <Field label="Name" type="text" value={p.name} onChange={s('name')} edit={ed('name')} flag={fl('name')} note={nt('name')} placeholder="123 Main St"/>
+      <Field label="Type" type="text" value={p.type} onChange={s('type')} edit={ed('type')} flag={fl('type')} note={nt('type')} placeholder="SFH / Condo / MFH"/>
+      <Field label="Purchase Price $" tip="Agreed or listed price" value={p.price} onChange={s('price')} edit={ed('price')} flag={fl('price')} note={nt('price')} placeholder="650000"/>
+      <Field label="Closing Costs $" tip="Typically ~2% of price in WA" value={p.closing} onChange={s('closing')} edit={ed('closing')} flag={fl('closing')} note={nt('closing')} placeholder="13000"/>
+      <Field label="Renovation $" tip="One-time upfront; 0 if move-in ready" value={p.reno} onChange={s('reno')} edit={ed('reno')} flag={fl('reno')} note={nt('reno')} placeholder="0"/>
+      <Field label="HOA Monthly $" tip="0 for SFH with no HOA" value={p.hoa_mo} onChange={s('hoa_mo')} edit={ed('hoa_mo')} flag={fl('hoa_mo')} note={nt('hoa_mo')} placeholder="0"/>
+      <Field label="Year Built" value={p.yr_built} onChange={s('yr_built')} edit={ed('yr_built')} flag={fl('yr_built')} note={nt('yr_built')} placeholder="2005"/>
+      <Field label="Sq Ft" value={p.sqft} onChange={s('sqft')} edit={ed('sqft')} flag={fl('sqft')} note={nt('sqft')} placeholder="1800"/>
+      <Field label="Beds" type="number" value={p.beds} onChange={s('beds')} edit={ed('beds')} flag={fl('beds')} note={nt('beds')} placeholder="3"/>
+      <Field label="Baths" type="number" value={p.baths} onChange={s('baths')} edit={ed('baths')} flag={fl('baths')} note={nt('baths')} placeholder="2" step="0.5"/>
 
       <div className="sec-head">B — Financing</div>
-      <Field label="Down Payment %" tip="Enter 20 for 20%" value={p.dp_pct} onChange={s('dp_pct')} flag={fl('dp_pct')} note={nt('dp_pct')} placeholder="20" step="0.5"/>
+      <Field label="Down Payment %" tip="Enter 20 for 20%" value={p.dp_pct} onChange={s('dp_pct')} edit={ed('dp_pct')} flag={fl('dp_pct')} note={nt('dp_pct')} placeholder="20" step="0.5"/>
       <Field label="↳ Down Payment $" auto value={r ? af(r.dp) : '—'}/>
       <Field label="↳ Loan Amount $" auto value={r ? af(r.loan) : '—'}/>
-      <Field label="Interest Rate %" tip="Enter 7 for 7%. Investment property rate." scen={SCENARIOS[scenario]?.ir_pct} value={p.ir_pct} onChange={s('ir_pct')} flag={fl('ir_pct')} note={nt('ir_pct')} placeholder="7.0" step="0.125"/>
-      <Field label="Loan Term (yrs)" value={p.term} onChange={s('term')} flag={fl('term')} note={nt('term')} placeholder="30"/>
+      <Field label="Interest Rate %" tip="Enter 7 for 7%. Investment property rate." scen={SCENARIOS[scenario]?.ir_pct} value={p.ir_pct} onChange={s('ir_pct')} edit={ed('ir_pct')} flag={fl('ir_pct')} note={nt('ir_pct')} placeholder="7.0" step="0.125"/>
+      <Field label="Loan Term (yrs)" value={p.term} onChange={s('term')} edit={ed('term')} flag={fl('term')} note={nt('term')} placeholder="30"/>
       <Field label="↳ Monthly P&I $" auto value={r ? af(r.mp) : '—'}/>
       <Field label="↳ Annual P&I $" auto value={r ? af(r.ann_pmt) : '—'}/>
       <Field label="Upfront Cash $" tip="Down + Closing + Renovation" auto value={r ? af(r.tcash) : '—'}/>
 
       <div className="sec-head">C — Income</div>
-      <Field label="Monthly Rent $" tip="Market rent today — haircut Zillow Zestimate 5-8%" value={p.rent_mo} onChange={s('rent_mo')} flag={fl('rent_mo')} note={nt('rent_mo')} placeholder="2800"/>
-      <Field label="Other Income $/mo" tip="Parking, storage, laundry, pet fees" value={p.other_mo} onChange={s('other_mo')} flag={fl('other_mo')} note={nt('other_mo')} placeholder="0"/>
+      <Field label="Monthly Rent $" tip="Market rent today — haircut Zillow Zestimate 5-8%" value={p.rent_mo} onChange={s('rent_mo')} edit={ed('rent_mo')} flag={fl('rent_mo')} note={nt('rent_mo')} placeholder="2800"/>
+      <Field label="Other Income $/mo" tip="Parking, storage, laundry, pet fees" value={p.other_mo} onChange={s('other_mo')} edit={ed('other_mo')} flag={fl('other_mo')} note={nt('other_mo')} placeholder="0"/>
       <Field label="↳ Gross Annual $" auto value={r ? af(r.gyr) : '—'}/>
-      <Field label="Vacancy %" tip="Enter 5 for 5% — PNW avg 4-5%" scen={SCENARIOS[scenario]?.vac_pct} value={p.vac_pct} onChange={s('vac_pct')} flag={fl('vac_pct')} note={nt('vac_pct')} placeholder="5" step="0.5"/>
+      <Field label="Vacancy %" tip="Enter 5 for 5% — PNW avg 4-5%" scen={SCENARIOS[scenario]?.vac_pct} value={p.vac_pct} onChange={s('vac_pct')} edit={ed('vac_pct')} flag={fl('vac_pct')} note={nt('vac_pct')} placeholder="5" step="0.5"/>
       <Field label="↳ EGI $" tip="Effective Gross Income after vacancy" auto value={r ? af(r.egi) : '—'}/>
 
       <div className="sec-head">D — Expenses (Annual)</div>
-      <Field label="Property Taxes $" tip="Get actual bill from county assessor — will jump ~20-40% post-purchase in WA" value={p.ptax} onChange={s('ptax')} flag={fl('ptax')} note={nt('ptax')} placeholder="6500"/>
-      <Field label="Insurance $" tip="Landlord policy: ~$900 condo, $1,800 SFH under $700K" value={p.ins} onChange={s('ins')} flag={fl('ins')} note={nt('ins')} placeholder="1800"/>
+      <Field label="Property Taxes $" tip="Get actual bill from county assessor — will jump ~20-40% post-purchase in WA" value={p.ptax} onChange={s('ptax')} edit={ed('ptax')} flag={fl('ptax')} note={nt('ptax')} placeholder="6500"/>
+      <Field label="Insurance $" tip="Landlord policy: ~$900 condo, $1,800 SFH under $700K" value={p.ins} onChange={s('ins')} edit={ed('ins')} flag={fl('ins')} note={nt('ins')} placeholder="1800"/>
       <Field label="↳ HOA Annual $" auto value={r ? af(r.hoa_yr) : '—'}/>
-      <Field label="Mgmt %" tip="Enter 8 for 8% of EGI. Model at 8 even if self-managing — stress test." value={p.mgmt_pct} onChange={s('mgmt_pct')} flag={fl('mgmt_pct')} note={nt('mgmt_pct')} placeholder="8" step="0.5"/>
-      <Field label="Repairs %" tip="Enter 1 for 1% of price/yr. 0.75 under 15yr, 1.0 for 15-25yr, 1.25 for 25yr+" value={p.rep_pct} onChange={s('rep_pct')} flag={fl('rep_pct')} note={nt('rep_pct')} placeholder="1.0" step="0.25"/>
-      <Field label="CapEx %" tip="Enter 0.5 for 0.5%/yr. Condo 0.25, SFH under 15yr 0.5, 15-25yr 0.75, 25yr+ 1.0" value={p.capex_pct} onChange={s('capex_pct')} flag={fl('capex_pct')} note={nt('capex_pct')} placeholder="0.5" step="0.25"/>
-      <Field label="Landscape/Utils $" tip="0 if tenant pays utilities" value={p.landscape} onChange={s('landscape')} flag={fl('landscape')} note={nt('landscape')} placeholder="0"/>
-      <Field label="Other Exp $" value={p.other_exp} onChange={s('other_exp')} flag={fl('other_exp')} note={nt('other_exp')} placeholder="0"/>
+      <Field label="Mgmt %" tip="Enter 8 for 8% of EGI. Model at 8 even if self-managing — stress test." value={p.mgmt_pct} onChange={s('mgmt_pct')} edit={ed('mgmt_pct')} flag={fl('mgmt_pct')} note={nt('mgmt_pct')} placeholder="8" step="0.5"/>
+      <Field label="Repairs %" tip="Enter 1 for 1% of price/yr. 0.75 under 15yr, 1.0 for 15-25yr, 1.25 for 25yr+" value={p.rep_pct} onChange={s('rep_pct')} edit={ed('rep_pct')} flag={fl('rep_pct')} note={nt('rep_pct')} placeholder="1.0" step="0.25"/>
+      <Field label="CapEx %" tip="Enter 0.5 for 0.5%/yr. Condo 0.25, SFH under 15yr 0.5, 15-25yr 0.75, 25yr+ 1.0" value={p.capex_pct} onChange={s('capex_pct')} edit={ed('capex_pct')} flag={fl('capex_pct')} note={nt('capex_pct')} placeholder="0.5" step="0.25"/>
+      <Field label="Landscape/Utils $" tip="0 if tenant pays utilities" value={p.landscape} onChange={s('landscape')} edit={ed('landscape')} flag={fl('landscape')} note={nt('landscape')} placeholder="0"/>
+      <Field label="Other Exp $" value={p.other_exp} onChange={s('other_exp')} edit={ed('other_exp')} flag={fl('other_exp')} note={nt('other_exp')} placeholder="0"/>
       <Field label="↳ Total OpEx $" auto value={r ? af(r.toe) : '—'}/>
       <Field label="↳ Expense Ratio" tip="50% rule of thumb" auto value={r ? ap(r.exp_r) : '—'}/>
 
       <div className="sec-head">F — Exit Assumptions</div>
-      <Field label="Appreciation %/yr" tip="PNW 10yr historical 4-5%. Enter 3.5 for 3.5%." scen={SCENARIOS[scenario]?.appx_pct} value={p.appx_pct} onChange={s('appx_pct')} flag={fl('appx_pct')} note={nt('appx_pct')} placeholder="3.5" step="0.5"/>
-      <Field label="Hold (years)" value={p.hold} onChange={s('hold')} flag={fl('hold')} note={nt('hold')} placeholder="5"/>
-      <Field label="Selling Costs %" tip="Agent + title ~6%. Enter 6." value={p.sell_cost_pct} onChange={s('sell_cost_pct')} flag={fl('sell_cost_pct')} note={nt('sell_cost_pct')} placeholder="6" step="0.5"/>
-      <Field label="Rent Growth %/yr" tip="PNW avg 3-5%/yr. Enter 3." scen={SCENARIOS[scenario]?.rent_grow_pct} value={p.rent_grow_pct} onChange={s('rent_grow_pct')} flag={fl('rent_grow_pct')} note={nt('rent_grow_pct')} placeholder="3" step="0.5"/>
-      <Field label="Exit Cap Rate %" tip="PNW residential 4-6%. Lower = higher exit price." scen={SCENARIOS[scenario]?.exit_cap_pct} value={p.exit_cap_pct} onChange={s('exit_cap_pct')} flag={fl('exit_cap_pct')} note={nt('exit_cap_pct')} placeholder="5" step="0.5"/>
+      <Field label="Appreciation %/yr" tip="PNW 10yr historical 4-5%. Enter 3.5 for 3.5%." scen={SCENARIOS[scenario]?.appx_pct} value={p.appx_pct} onChange={s('appx_pct')} edit={ed('appx_pct')} flag={fl('appx_pct')} note={nt('appx_pct')} placeholder="3.5" step="0.5"/>
+      <Field label="Hold (years)" value={p.hold} onChange={s('hold')} edit={ed('hold')} flag={fl('hold')} note={nt('hold')} placeholder="5"/>
+      <Field label="Selling Costs %" tip="Agent + title ~6%. Enter 6." value={p.sell_cost_pct} onChange={s('sell_cost_pct')} edit={ed('sell_cost_pct')} flag={fl('sell_cost_pct')} note={nt('sell_cost_pct')} placeholder="6" step="0.5"/>
+      <Field label="Rent Growth %/yr" tip="PNW avg 3-5%/yr. Enter 3." scen={SCENARIOS[scenario]?.rent_grow_pct} value={p.rent_grow_pct} onChange={s('rent_grow_pct')} edit={ed('rent_grow_pct')} flag={fl('rent_grow_pct')} note={nt('rent_grow_pct')} placeholder="3" step="0.5"/>
+      <Field label="Exit Cap Rate %" tip="PNW residential 4-6%. Lower = higher exit price." scen={SCENARIOS[scenario]?.exit_cap_pct} value={p.exit_cap_pct} onChange={s('exit_cap_pct')} edit={ed('exit_cap_pct')} flag={fl('exit_cap_pct')} note={nt('exit_cap_pct')} placeholder="5" step="0.5"/>
     </div>
   );
 }
@@ -1212,10 +1258,18 @@ function Compare({props}) {
 
 // ─── APP ─────────────────────────────────────────────────────────────────────
 function App() {
-  const [props, setProps] = useState(() => fillSlots([]));
-  const [tab, setTab] = useState(0);
-  const [view, setView] = useState('overview');
-  const [scenario, setScenario] = useState(null);
+  const [start] = useState(() => readWork() || {props:fillSlots([]), tab:0, view:'overview', scenario:null});
+  const [props, setProps] = useState(start.props);
+  const [tab, setTab] = useState(start.tab);
+  const [view, setView] = useState(start.view);
+  const [scenario, setScenario] = useState(start.scenario);
+  const [saved, setSaved] = useState('empty');
+  const [askClear, setAskClear] = useState(false);
+  React.useEffect(() => { setSaved(writeWork({props, tab, view, scenario})); }, [props, tab, view, scenario]);
+  const startOver = () => {
+    if (!askClear) { setAskClear(true); setTimeout(()=>setAskClear(false), 4000); return; }
+    setAskClear(false); setProps(fillSlots([])); setTab(0); setView('overview'); setScenario(null); setPaste(''); setStatus(null); setLoadStatus(null);
+  };
   const [paste, setPaste] = useState('');
   const [status, setStatus] = useState(null);
   const [loadStatus, setLoadStatus] = useState(null);
@@ -1355,6 +1409,7 @@ function App() {
       const k = FIELD_ALIAS[n] || n;
       if (k in flat && !flags[k]) flags[k] = {kind:'low', text:'Research marked this value low confidence'};
     });
+    flat._orig = {}; // fields edited since loading, filled in by editField()
     delete flags.arv; // ARV isn't shown in the input panel or used by calc()
     if (Object.keys(flags).length) flat._flags = flags;
 
@@ -1412,6 +1467,9 @@ function App() {
         <span className="logo">RE ANALYZER <span className="logo-sub">· PNW</span></span>
         <span style={{fontSize:11,color:'var(--muted)'}}>
           {props.filter(p=>parseFloat(p.price)>0).length} propert{props.filter(p=>parseFloat(p.price)>0).length===1?'y':'ies'} loaded
+          {saved==='saved' && ' · saved in this browser'}
+          {saved==='off' && <span style={{color:'var(--yellow)'}}> · not saved: browser storage is off or full</span>}
+          {saved!=='empty' && <> · <button className="linkish" onClick={startOver}>{askClear?'Click again to clear everything':'Start over'}</button></>}
         </span>
         <div style={{marginLeft:'auto',display:'flex',alignItems:'center',gap:8}}>
           {loadStatus && (
@@ -1504,8 +1562,23 @@ function App() {
   );
 }
 
+// Saved work is reloaded every time, so a record that breaks the page needs a way out
+class Guard extends React.Component {
+  constructor(p) { super(p); this.state = {err:null}; }
+  static getDerivedStateFromError(err) { return {err}; }
+  render() {
+    if (!this.state.err) return this.props.children;
+    return <div className="empty">
+      <div className="empty-text">Something in the loaded data broke the page</div>
+      <div className="empty-sub">{String(this.state.err.message||this.state.err)}</div>
+      <button className="btn btn-ghost" onClick={()=>location.reload()}>Reload</button>
+      <button className="btn btn-primary" onClick={()=>{ try { localStorage.removeItem(SAVE_KEY); } catch {} location.reload(); }}>Clear saved work and reload</button>
+    </div>;
+  }
+}
+
 const root = ReactDOM.createRoot(document.getElementById('root'));
-root.render(<App/>);
+root.render(<Guard><App/></Guard>);
 </script>
 </body>
 </html>
