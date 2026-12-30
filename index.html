@@ -227,6 +227,34 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
 .r-table.list tbody tr:hover,.r-table.list tr.on{background:var(--surface2)}
 .r-table.list tr.dim{opacity:.4;cursor:not-allowed}
 .r-table.list .nm{min-width:170px}
+/* Risk table: whole words; phones show the source under the detail */
+.r-table.risk td:first-child,.r-table.risk td:nth-child(2){overflow-wrap:normal;word-break:normal}
+.r-table.risk .src-sub{display:none}
+/* Prices and dates stay in one piece; the table scrolls sideways instead */
+.whole .r-table td{overflow-wrap:break-word}
+/* To check */
+.chk{display:flex;gap:10px;align-items:flex-start;padding:7px 0;border-bottom:1px solid var(--border);font-size:12px;cursor:pointer}
+.chk input{margin-top:2px;flex-shrink:0;accent-color:var(--accent)}
+.chk>span{min-width:0;overflow-wrap:anywhere}
+.chk .what{font-weight:600}
+.chk .why{color:#A9B8C7}
+.chk .sub{font-size:10px;color:#8A9BAE}
+.chk.done .what{text-decoration:line-through;color:#A9B8C7}
+.chk-bar{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin-bottom:14px;font-size:12px;color:#A9B8C7}
+.chk-copy{width:100%;height:160px;margin-bottom:14px}
+/* Property list: filters, open homes and the load choices */
+.modal:focus{outline:none}
+.modal .btn:disabled{opacity:.5;cursor:not-allowed}
+.flt-q{flex:1 1 170px;max-width:240px}
+.flt-price{width:110px}
+.flt::placeholder{color:#A9B8C7;opacity:1}
+.flt-clear{min-height:28px}
+.whole .r-table td:first-child{min-width:130px}
+.flt-tog{cursor:pointer;font-family:var(--sans);max-width:none}
+.flt-tog[aria-pressed=true]{background:#00C9A726;border-color:var(--accent);color:var(--accent)}
+.modal-foot{flex-wrap:wrap}
+.foot-note{font-size:12px;color:#A9B8C7}
+.foot-ask{flex-basis:100%;margin:0;font-weight:500}
 .m-ver{font-family:var(--mono);font-size:10px;color:#A9B8C7;background:var(--surface2);border:1px solid var(--border);border-radius:3px;padding:1px 4px;max-width:150px}
 
 /* Deal decisions */
@@ -308,6 +336,19 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
   .modal .btn,.flt,.th-sort{min-height:40px}
   .flt{font-size:16px}
   .r-table.list td{padding-top:10px;padding-bottom:10px}
+  .flt-clear,.r-table.list select.m-ver{min-height:40px}
+  .r-table.list select.m-ver{font-size:16px;max-width:130px}
+  .modal-bg{padding:8px}
+  .modal{max-height:94vh;max-height:94dvh}
+  .flt-bar{gap:6px;padding:8px 12px}
+  .flt-bar select{flex:1 1 40%;max-width:none}
+  .flt-tog{flex:1 1 auto;font-size:13px}
+  .r-table.risk .src{display:none}
+  .r-table.risk .src-sub{display:block;margin-top:3px}
+  .r-table.risk th,.r-table.risk td{padding-left:6px;padding-right:6px}
+  .res-body .chk-bar .btn{min-height:40px}
+  .chk{min-height:44px;padding:10px 0}
+  .chk input{width:22px;height:22px;margin-top:0}
   .r-table.list input[type=checkbox]{width:22px;height:22px}
   .paste-zone,.inputs-body{background:var(--surface)}
   .paste-toggle{min-height:40px}
@@ -501,6 +542,39 @@ const blank = i => ({name:`Property ${String.fromCharCode(65+i)}`,type:'SFH',pri
 const SLOTS = 4;
 // Four slots: the given properties, then blanks (never samples)
 const fillSlots = list => Array.from({length:SLOTS}, (_,i) => list[i] || blank(i));
+// Edited since loading, or typed in by hand (a hand-filled slot has no loaded values to compare with)
+const isEdited = (p, i) => p._orig ? Object.keys(p._orig).length>0
+  : [blank(i), ...SAMPLES].every(b => Object.keys(b).some(k => p[k]!==b[k]));
+const isFree = (p, i) => !(parseFloat(p.price)>0) && !isEdited(p, i);
+// Slot a home is already in: the same version if there is one, else any version of it, else -1
+const openAt = (props, x) => {
+  const same = props.findIndex(p => x.id && p.id===x.id && p.version===x.version);
+  return same>=0 ? same : props.findIndex(p => x.id && p.id===x.id);
+};
+// Where each picked {id, version} goes. 'add' uses free slots, 'here' the current slot, 'all' closes the rest.
+// A home already open keeps its slot (and its edits, if it's the same version), so it's never open twice.
+// out: per slot {keep: slot now}, {pick: index} or null (blank). lost: homes that close. at: slot to show.
+const planLoad = (props, tab, picks, mode) => {
+  const where = picks.map(x => openAt(props, x));
+  const exact = picks.map((x,j) => where[j]>=0 && props[where[j]].version===x.version);
+  const free = props.map((p,i)=>i).filter(i => isFree(props[i],i) && !where.includes(i));
+  const fresh = picks.map((x,j)=>j).filter(j => where[j]<0);
+  let out;
+  if (mode==='all') out = Array.from({length:SLOTS}, (_,j) => !picks[j] ? null : exact[j] ? {keep:where[j]} : {pick:j});
+  else {
+    out = props.map((p,i) => ({keep:i}));
+    picks.forEach((x,j) => { if (where[j]>=0 && !exact[j]) out[where[j]] = {pick:j}; });
+    const to = mode==='here' ? [tab] : free;
+    fresh.forEach((j,n) => { if (to[n]!=null) out[to[n]] = {pick:j}; });
+  }
+  const lost = props.map((p,i) => ({name:shortName(p.name), edited:isEdited(p,i), swapped:where.includes(i), i}))
+    .filter(x => !isFree(props[x.i],x.i) && !out.some(o => o?.keep===x.i));
+  return {out, lost, free:free.length, fresh:fresh.length, swaps:where.filter((w,j)=>w>=0&&!exact[j]).length,
+          tabTaken:where.includes(tab), at:Math.max(0, out.findIndex(o => o && (o.pick===0 || (exact[0] && o.keep===where[0]))))};
+};
+// Changing only the version of an unedited home needs no question
+const mustAsk = lost => lost.some(x => x.edited || !x.swapped);
+const lostText = lost => `This replaces ${lost.map(x=>x.name+(x.edited?' (has edits)':'')).join(', ')}.${lost.some(x=>x.edited)?' Those edits will be lost.':''}`;
 // Say so when there are more properties than slots
 const loadMsg = (all) => {
   const n = all.length, name = (d,i) => d?.name_address || d?.name || d?.address || d?.property || `#${i+SLOTS+1}`;
@@ -632,7 +706,7 @@ async function cloudGet(path) {
 // #p=<id>~<version>&e0=<edits>&tab=1&view=compare&sc=base
 // Holds which properties to load and any edited inputs, never the research itself: opening
 // one needs an allowed Google account. The part after # is not sent to the web server.
-const VIEWS = ['overview','proforma','compare','price','comps','rent','risk','taxhoa','notes','versions'];
+const VIEWS = ['overview','proforma','compare','check','price','comps','rent','risk','taxhoa','notes','versions'];
 const canShare = p => !!(p.id && p.version);
 const shareUrl = ({props, tab, view, scenario}) => {
   const q = new URLSearchParams(), list = props.filter(canShare);
@@ -849,18 +923,98 @@ function PriceTab({p}) {
   </div>);
 }
 
+const TICKED = new Set(); // ticked "To check" lines, gone on reload
+const NOT_RESEARCHED = 'Not researched';
+// Everything the research leaves open, from recorded gaps only: [key, group, what, why, source]
+const toCheck = p => {
+  const out = [], add = (...x) => { if (!out.some(o=>o[0]===x[0])) out.push(x); };
+  const has = k => p[k] && typeof p[k]==='object' && (Array.isArray(p[k]) || Object.keys(p[k]).length>0);
+  const src = (a, b) => b ? `${a}, ${b}` : a;
+  const owed = p.tax?.past_due, risks = has('risk') ? Object.entries(p.risk) : [];
+  // Unpaid tax and the HOA rental cap can also be risk items: one line each, with the risk's detail
+  const taxRisk = p.risk?.taxes, capRisk = p.risk?.hoa_rental_rules;
+  if (owed>0) add('taxes','offer',`Unpaid property tax of $${Number(owed).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2})}`,
+    taxRisk?.detail || 'Confirm it is cleared before any offer.', src('Tax', taxRisk?.source));
+  for (const [k,r] of risks) if (r?.status==='flagged') add(k,'offer',RISK_LABEL[k]||words(k),r.detail||'Flagged, with no detail recorded.',src('Risk',r.source));
+  const c = has('condition') ? p.condition : null;
+  if (c) {
+    if (c.inspected!==true) add('inspected','viewing','Inspection',c.inspected===false?'Not inspected.':'Not found: the research doesn\'t say if it was inspected.','Condition');
+    for (const k of ['roof','heating','water_heater'])
+      if (c[k]==null || c[k]==='' || /unknown/i.test(c[k])) add(k,'viewing',words(k),c[k]||'Not found','Condition');
+  }
+  if (has('tax') && owed==null) add('taxes','research','Unpaid property tax',taxRisk?.detail||'Not checked',src('Tax',taxRisk?.source));
+  if (has('hoa')) {
+    if (p.hoa.rental_cap==null) add('hoa_rental_rules','research','HOA rental cap',capRisk?.detail||'Not found',src('HOA',capRisk?.source));
+    if (p.hoa.reserves==null) add('reserves','research','HOA reserves','Not found','HOA');
+    if (p.hoa.special_assessment==null) add('special_assessment','research','HOA special assessment','Not found','HOA');
+  }
+  for (const [k,r] of risks) {
+    if (r?.status==='flagged' || r?.status==='clear') continue;
+    // The missing group's own line below already covers these
+    if (!r?.detail && ((k==='taxes' && !has('tax')) || (k==='hoa_rental_rules' && !has('hoa')))) continue;
+    add(k,'research',RISK_LABEL[k]||words(k),r?.detail||'Not checked',src('Risk',r?.source));
+  }
+  const notes = notesByKey(p._meta), low = p._meta?.confidence_low;
+  for (const n of Array.isArray(low)?low:[]) {
+    const k = FIELD_ALIAS[n]||n;
+    add(`in_${k}`,'research',`${INPUT_NAME[k]||words(k)} (input)`,/^low/i.test(notes[k]||'') ? notes[k] : `Low confidence. ${notes[k]||''}`.trim(),'Inputs');
+  }
+  for (const t of staleResearch(p)) add(`old_${t}`,'research',words(t),'Out of date or undated. Check again before relying on it.','Research dates');
+  if (!statusOf(p)) add('g_status','research','Listing status',NOT_RESEARCHED,'Property record');
+  for (const [k,l] of [['risk','Risks'],['tax','Property tax'],['hoa','HOA'],['condition','Condition'],['comps','Sales comps'],['rent_comps','Active rentals'],
+    ['price_history','Price history'],['estimates','Value and rent estimates'],['offer','Fair price range'],['location','Location and schools'],['market','Zip market']])
+    if (!has(k)) add(`g_${k}`,'research',l,NOT_RESEARCHED,'Property record');
+  return out;
+};
+const CHECK_GROUPS = [['offer','Sort out before an offer'],['viewing','Ask at the viewing'],['research','Still to research']];
+function ToCheckTab({p}) {
+  const [, redraw] = useState(0);
+  const [copied, setCopied] = useState(null); // 'ok', or the text itself when the clipboard is blocked
+  React.useEffect(() => setCopied(null), [p.id, p.version]);
+  const list = toCheck(p), id = k => `${p.id}~${p.version}~${k}`, done = k => TICKED.has(id(k));
+  if (!list.length) return <div className="r-empty">Nothing to check: the research for this home has no open points.</div>;
+  const groups = CHECK_GROUPS.map(([g,t]) => [t, list.filter(x=>x[1]===g)]).filter(([,l])=>l.length);
+  const flip = k => { if (!TICKED.delete(id(k))) TICKED.add(id(k)); setCopied(null); redraw(n=>n+1); };
+  const copy = async () => {
+    const line = ([k,,what,why,src]) => `[${done(k)?'x':' '}] ${what}: ${why} (from: ${src})`;
+    const text = [`To check: ${p.name}`, ...groups.map(([t,l]) => [t, ...l.map(line)].join('\n'))].join('\n\n');
+    try { await navigator.clipboard.writeText(text); setCopied('ok'); } catch { setCopied(text); }
+  };
+  return (<div>
+    <div className="chk-bar">
+      <button className="btn btn-ghost" onClick={copy}>Copy as text</button>
+      <span role="status">{copied==='ok' ? 'Copied' : copied ? 'Copying is blocked. Select the text below.' : `${list.filter(x=>done(x[0])).length} of ${list.length} ticked`}</span>
+      <span>Ticks last only while this page is open.</span>
+    </div>
+    {copied && copied!=='ok' && <textarea className="paste-area chk-copy" aria-label="Checklist text" readOnly value={copied} onFocus={e=>e.target.select()}/>}
+    {groups.map(([t,l]) => <Sec key={t} t={`${t} (${l.length})`}>{l.map(([k,,what,why,src]) => (
+      <label key={k} className={`chk${done(k)?' done':''}`}>
+        <input type="checkbox" checked={done(k)} onChange={()=>flip(k)}/>
+        <span><span className="what">{what}</span><div className="why">{why}</div><div className="sub">From: {src}</div></span>
+      </label>))}</Sec>)}
+  </div>);
+}
+
 const bedBath = c => <>{val(c.beds)} / {val(c.baths)}</>;
 function CompsTab({p}) {
   if (!p.comps) return <NotResearched/>;
   const old = c => c.status==='sold' && olderThanMonths(c.date,6);
   const stale = p.comps.filter(c=>c.used_for_arv && old(c)).length;
+  const psf = (price, sqft) => price>0 && sqft>0 ? price/sqft : null; // null when either is missing
+  const mine = psf(parseFloat(p.price), parseFloat(p.sqft));
+  const sold = p.comps.filter(c=>c.used_for_arv && c.status==='sold');
+  const ps = sold.map(c=>psf(c.price,c.sqft)).filter(v=>v!=null).sort((a,b)=>a-b), mid = ps.length>>1;
+  const median = !ps.length ? null : ps.length%2 ? ps[mid] : (ps[mid-1]+ps[mid])/2;
+  const gap = v => v==null||mine==null ? NF : <>{diffMoney(v-mine)}{Math.round(v-mine)!==0&&<div className="sub">{v>mine?'+':''}{((v/mine-1)*100).toFixed(1)}%</div>}</>;
   return (<div>
-    <Facts rows={[['ARV input',money(p.arv||null)],['Sales used for ARV',p.comps.filter(c=>c.used_for_arv).length]]}/>
+    <Facts rows={[['ARV input',money(p.arv||null)],['Sales used for ARV',sold.length],['This home, $ / sq ft',money(mine)],
+      ...(sold.length?[['Median $ / sq ft, sales used for ARV',<>{money(median)} <span style={{color:'#A9B8C7'}}>({ps.length<sold.length?`${ps.length} of ${sold.length} sales have sq ft`:`${ps.length} sale${ps.length===1?'':'s'}`})</span></>]]:[])]}/>
+    {!sold.length && <div className="r-note">No listed sale was used for this value.</div>}
     {stale>0 && <div className="alert warn">{stale} sale{stale===1?'':'s'} used for ARV {stale===1?'is':'are'} over 6 months old. Treat the value as low confidence.</div>}
-    <Table cols={['Address','Status','Price','Date','Bed / bath','Sq ft','Miles','For ARV','Note']} rows={p.comps.map(c=>[
-      <Link url={c.url}>{val(c.address)}</Link>, words(c.status), money(c.price),
+    <div className="whole"><Table cols={['Address','Status','Price','$ / sq ft','Against this home','Date','Bed / bath','Sq ft','Miles','For ARV','Note']} rows={p.comps.map(c=>[
+      <Link url={c.url}>{val(c.address)}</Link>, words(c.status), money(c.price), money(psf(c.price,c.sqft)), gap(psf(c.price,c.sqft)),
       <>{val(c.date)}{old(c)&&<span className="pill warn sm">Over 6 months</span>}</>, bedBath(c),
-      c.sqft==null?NF:c.sqft.toLocaleString(), val(c.distance_mi), c.used_for_arv?<span aria-label="Used for ARV" style={{color:'var(--accent)'}}>✓</span>:'', c.note||''])}/>
+      c.sqft==null?NF:c.sqft.toLocaleString(), val(c.distance_mi), c.used_for_arv?<span aria-label="Used for ARV" style={{color:'var(--accent)'}}>✓</span>:'', c.note||''])}/></div>
   </div>);
 }
 
@@ -882,19 +1036,25 @@ function RiskTab({p}) {
   const rows = Object.entries(p.risk).map(([k,r])=>({k,...r,s:RISK[r?.status]||RISK.not_checked})).sort((a,b)=>a.s[2]-b.s[2]);
   return (<div>
     <div className="r-note">Not checked means nobody has looked. It doesn't mean there's no problem.</div>
-    <Table cols={['Risk','Status','Detail','Source']} rows={rows.map(r=>[RISK_LABEL[r.k]||words(r.k),<span className={`pill ${r.s[1]}`}>{r.s[0]}</span>,val(r.detail),val(r.source)])}/>
+    <div className="pf-scroll"><table className="r-table risk">
+      <thead><tr><th>Risk</th><th>Status</th><th>Detail</th><th className="src">Source</th></tr></thead>
+      <tbody>{rows.map(r=><tr key={r.k}><td>{RISK_LABEL[r.k]||words(r.k)}</td><td><span className={`pill ${r.s[1]}`}>{r.s[0]}</span></td>
+        <td>{val(r.detail)}<div className="sub src-sub">Source: {val(r.source)}</div></td><td className="src">{val(r.source)}</td></tr>)}</tbody>
+    </table></div>
   </div>);
 }
 
 function TaxChart({history}) {
   const h=[...history].filter(x=>x.assessed!=null||x.bill!=null).sort((a,b)=>a.tax_year-b.tax_year);
   if (h.length<2) return null;
+  const any=k=>h.some(x=>x[k]!=null), both=any('assessed')&&any('bill');
   const mx=k=>Math.max(...h.map(x=>x[k]||0))||1, W=640,H=150,bw=W/h.length;
   const bar=(x,k,i,off,col)=>x[k]==null?null:<rect x={i*bw+bw/2+off} y={H-24-(x[k]/mx(k))*(H-40)} width={16} height={(x[k]/mx(k))*(H-40)} fill={col}><title>{`${x.tax_year} ${k} ${fd(x[k])}`}</title></rect>;
   return (<div className="chart-wrap">
-    <div className="chart-lbl"><span style={{color:'#4a7a99'}}>■</span> assessed value (peak {fd(mx('assessed'))}) <span style={{color:'#FFB800'}}>■</span> tax bill (peak {fd(mx('bill'))}). Each is scaled to its own peak.</div>
-    <svg viewBox={`0 0 ${W} ${H}`} style={{width:'100%',display:'block'}} role="img" aria-label="Assessed value and tax bill by year">
-      {h.map((x,i)=><g key={x.tax_year}>{bar(x,'assessed',i,-18,'#4a7a99')}{bar(x,'bill',i,2,'#FFB800')}<text x={i*bw+bw/2} y={H-8} textAnchor="middle" fontSize={10} fill="#8A9BAE">{x.tax_year}</text></g>)}
+    <div className="chart-lbl">{[['assessed','assessed value','#4a7a99'],['bill','tax bill','#FFB800']].map(([k,l,col])=>any(k)
+      ? <React.Fragment key={k}><span style={{color:col}}>■</span> {l} (peak {fd(mx(k))}){k==='assessed'&&' '}</React.Fragment> : <React.Fragment key={k}>{l}: {NF}{k==='assessed'&&' · '}</React.Fragment>)}{both&&'. Each is scaled to its own peak'}</div>
+    <svg viewBox={`0 0 ${W} ${H}`} style={{width:'100%',display:'block'}} role="img" aria-label={both?'Assessed value and tax bill by year':any('bill')?'Tax bill by year':'Assessed value by year'}>
+      {h.map((x,i)=><g key={x.tax_year}>{bar(x,'assessed',i,both?-18:-8,'#4a7a99')}{bar(x,'bill',i,both?2:-8,'#FFB800')}<text x={i*bw+bw/2} y={H-8} textAnchor="middle" fontSize={10} fill="#8A9BAE">{x.tax_year}</text></g>)}
     </svg></div>);
 }
 function TaxHoaTab({p}) {
@@ -970,7 +1130,7 @@ function VersionsTab({p}) {
       {!prev ? <div className="r-empty">First version</div> : ch.length ? <Table cols={['Changed','Before','After']} rows={ch}/> : <div className="r-empty">No changes</div>}</Sec>;
   })}{data.total>MAX_VERSIONS && <div className="r-note">Showing the newest {MAX_VERSIONS} of {data.total} versions.</div>}</div>);
 }
-const DETAIL_TABS = [['price','Price',PriceTab],['comps','Comps',CompsTab],['rent','Rent',RentTab],['risk','Risk',RiskTab],
+const DETAIL_TABS = [['check','To check',ToCheckTab],['price','Price',PriceTab],['comps','Comps',CompsTab],['rent','Rent',RentTab],['risk','Risk',RiskTab],
                      ['taxhoa','Tax & HOA',TaxHoaTab],['notes','Notes',NotesTab],['versions','Versions',VersionsTab]];
 
 // Sortable list columns: value to sort by (null = unknown, always last) and the first click's direction
@@ -991,14 +1151,68 @@ const sortRows = (rows, {key, dir}) => {
   });
 };
 
-function CloudPicker({normalize, onLoad, onClose}) {
+// A modal box for keyboard and screen reader use: focus moves in, Tab stays inside, Escape closes,
+// and focus goes back to the button that opened it (`back`; Safari doesn't focus a clicked button).
+const FOCUSABLE = 'a[href],button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea,iframe';
+function Dialog({label, wide, onClose, onBackdrop, back, children}) {
+  const box = useRef(null), close = useRef(onClose);
+  close.current = onClose;
+  React.useEffect(() => {
+    const opener = back?.current || document.activeElement;
+    box.current.focus();
+    const key = e => {
+      if (e.key==='Escape') { e.preventDefault(); close.current(); return; }
+      if (e.key!=='Tab') return;
+      const all = [...box.current.querySelectorAll(FOCUSABLE)].filter(x=>x.getClientRects().length), now = document.activeElement;
+      if (!all.length) { e.preventDefault(); return; }
+      const out = !box.current.contains(now) || now===box.current;
+      if (e.shiftKey ? out || now===all[0] : out || now===all[all.length-1]) { e.preventDefault(); all[e.shiftKey?all.length-1:0].focus(); }
+    };
+    // Google's own sign-in prompt sits outside the box and must stay usable
+    const stay = e => { if (box.current && !box.current.contains(e.target) && !e.target.closest?.('#credential_picker_container')) box.current.focus(); };
+    document.addEventListener('keydown', key); document.addEventListener('focusin', stay);
+    return () => {
+      document.removeEventListener('keydown', key); document.removeEventListener('focusin', stay);
+      if (opener?.isConnected && opener!==document.body) opener.focus();
+    };
+  }, []);
+  return (
+    <div className="modal-bg" onClick={e => e.target===e.currentTarget && onBackdrop?.()}>
+      <div ref={box} className={`modal${wide?' wide':''}`} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}>{children}</div>
+    </div>
+  );
+}
+// Asks before a file or paste closes open homes. ask = {lost, go, back}
+function AskReplace({ask, onClose}) {
+  return (
+    <Dialog label="Replace open homes?" back={ask.back} onClose={onClose}>
+      <div className="modal-head">Replace open homes?<button className="btn btn-ghost" aria-label="Close" onClick={onClose}>✕</button></div>
+      <div className="modal-body" style={{padding:16,fontSize:13,lineHeight:1.5}}>{lostText(ask.lost)}</div>
+      <div className="modal-foot">
+        <button className="btn btn-primary" onClick={()=>{ onClose(); ask.go(); }}>Replace</button>
+        <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
+      </div>
+    </Dialog>
+  );
+}
+
+// City to filter by: the recorded one without its note in brackets, else the one in the address
+// ("…, Bellevue WA 98004"), else null. Only for matching: the list shows recorded cities only.
+const cityOf = it => String(it.city||'').replace(/\s*\(.*/,'').trim()
+  || /,\s*([A-Za-z][A-Za-z .'-]*?),?\s+[A-Z]{2}(\s+\d{5}(-\d{4})?)?\s*$/.exec(it.name||'')?.[1] || null;
+const NO_FILTERS = {status:'', city:'', type:'', decision:'', q:'', max:'', hideGone:false, owed:false};
+const GONE = ['sold','off_market','not_for_sale'];
+
+function CloudPicker({normalize, props, tab, back, onLoad, onClose}) {
   const [items, setItems] = useState(null);
   const [err, setErr] = useState(null);
   const [needAuth, setNeedAuth] = useState(!signedIn());
   const [sel, setSel] = useState([]);
   const [ver, setVer] = useState({}); // id → chosen version; default is the highest
   const [busy, setBusy] = useState(false);
-  const [flt, setFlt] = useState({status:'', city:'', type:'', decision:''});
+  const [flt, setFlt] = useState(NO_FILTERS);
+  const [ask, setAsk] = useState(null); // load mode waiting for a yes
+  const live = useRef(true);
   const [sort, setSort] = useState({key:null, dir:1}); // starts in the API's order
   const btnRef = useRef(null);
 
@@ -1009,9 +1223,9 @@ function CloudPicker({normalize, onLoad, onClose}) {
       .catch(e => { if (e instanceof NeedSignIn) { setNeedAuth(true); setItems(null); } setErr(e.message); });
   };
   React.useEffect(() => {
-    gisCallback = fetchList;
+    live.current = true; gisCallback = fetchList;
     if (signedIn()) fetchList();
-    return () => { gisCallback = null; };
+    return () => { live.current = false; gisCallback = null; };
   }, []);
   React.useEffect(() => {
     if (!needAuth) return;
@@ -1021,26 +1235,44 @@ function CloudPicker({normalize, onLoad, onClose}) {
     }).catch(e => setErr(e.message));
   }, [needAuth]);
 
-  const toggle = id => setSel(s => s.includes(id) ? s.filter(x => x !== id) : s.length < 4 ? [...s, id] : s);
-  const load = async () => {
-    setBusy(true); setErr(null);
+  const toggle = id => { setAsk(null); setSel(s => s.includes(id) ? s.filter(x => x !== id) : s.length < SLOTS ? [...s, id] : s); };
+  const chosen = id => ver[id] ?? items?.find(it => it.id === id)?.version;
+  const picks = sel.map(id => ({id, version:chosen(id)}));
+  const plan = mode => planLoad(props, tab, picks, mode);
+  const load = async mode => {
+    const p = plan(mode), need = p.out.filter(o => o?.pick!=null).map(o => o.pick);
+    setAsk(null); setBusy(true); setErr(null);
     try {
-      const chosen = id => ver[id] ?? items.find(it => it.id === id)?.version;
-      const full = await Promise.all(sel.map(id => {
-        const v = chosen(id);
-        return cloudGet('/properties/' + encodeURIComponent(id) + (v ? '?version=' + encodeURIComponent(v) : ''));
+      const full = {};
+      await Promise.all(need.map(async j => {
+        const {id, version:v} = picks[j];
+        full[j] = await cloudGet('/properties/' + encodeURIComponent(id) + (v ? '?version=' + encodeURIComponent(v) : ''));
       }));
-      onLoad(full);
+      if (live.current) onLoad(p, full); // closed while loading: change nothing
     } catch (e) {
+      if (!live.current) return;
       if (e instanceof NeedSignIn) setNeedAuth(true);
       setErr(e.message); setBusy(false);
     }
   };
-  const cities = [...new Set((items||[]).map(it=>it.city).filter(Boolean))].sort();
+  const start = mode => mustAsk(plan(mode).lost) ? setAsk(mode) : load(mode);
+  // Which ways of loading make sense for this selection; the first is the default
+  const add = plan('add'), fits = add.fresh<=add.free, all = plan('all');
+  const here = shortName(props[tab].name);
+  const ways = !sel.length ? []
+    : !add.fresh && !add.swaps ? [['add','Go to open home']]
+    : [fits && ['add', !add.fresh ? 'Switch version' : add.free===SLOTS ? `Load ${sel.length}` : `Add to empty slot${add.fresh===1?'':'s'}`],
+       !fits && add.fresh===1 && !add.tabTaken && ['here',`Replace ${here}`],
+       all.lost.some(x=>!x.swapped) && ['all','Replace all']].filter(Boolean);
+  const cities = [...new Set((items||[]).map(cityOf).filter(Boolean))].sort(), noCity = (items||[]).some(it=>!cityOf(it));
+  const terms = flt.q.toLowerCase().split(/\s+/).filter(Boolean), max = parseFloat(flt.max.replace(/[^\d.]/g,''));
   const types = [...new Set((items||[]).map(it=>it.type).filter(Boolean))].sort();
   const shown = (items||[]).filter(it =>
-    (!flt.status || (statusOf(it)?.state||'unknown')===flt.status) && (!flt.city || it.city===flt.city) &&
-    (!flt.type || it.type===flt.type) && (!flt.decision || (it.decision||'none')===flt.decision));
+    (!flt.status || (statusOf(it)?.state||'unknown')===flt.status) && (!flt.city || (cityOf(it)||'?')===flt.city) &&
+    (!flt.type || it.type===flt.type) && (!flt.decision || (it.decision||'none')===flt.decision) &&
+    terms.every(t => `${it.name||''} ${it.city||''} ${it.id}`.toLowerCase().includes(t)) &&
+    (!(max>0) || parseFloat(it.price)<=max) && (!flt.hideGone || !GONE.includes(statusOf(it)?.state)) && (!flt.owed || it.tax_past_due>0));
+  const hidden = sel.filter(id => !shown.some(it=>it.id===id)).length;
   const rows = sortRows(shown.map(it => {
     const price = parseFloat(it.price)||null;
     return {it, price, r: it.inputs ? calc(normalize(it.inputs, 0)) : null, ch: it.first_list_price && price ? price-it.first_list_price : null};
@@ -1051,18 +1283,22 @@ function CloudPicker({normalize, onLoad, onClose}) {
       <option value="">{lbl}: all</option>{opts.map(([v,t])=><option key={v} value={v}>{t}</option>)}
     </select>);
   return (
-    <div className="modal-bg" onClick={e => e.target === e.currentTarget && onClose()}>
-      <div className={`modal${items ? ' wide' : ''}`}>
+    <Dialog label="Load from cloud" wide={!!items} back={back} onClose={onClose} onBackdrop={onClose}>
         <div className="modal-head">
           <span>Load from cloud <span style={{color:'var(--muted)',fontWeight:400}}>· pick up to 4</span></span>
           <button className="btn btn-ghost" aria-label="Close" onClick={onClose}>✕</button>
         </div>
         {items?.length > 0 && <div className="flt-bar">
+          <input className="flt flt-q" type="search" aria-label="Search name, city or id" placeholder="Search name, city or id" value={flt.q} onChange={e=>setFlt(f=>({...f,q:e.target.value}))}/>
+          <input className="flt flt-price" inputMode="numeric" aria-label="Max price in dollars" placeholder="Max price $" value={flt.max} onChange={e=>setFlt(f=>({...f,max:e.target.value}))}/>
           {pick('status','Status',[...Object.entries(STATUS).map(([k,[l]])=>[k,l]),['unknown','Unknown']])}
-          {pick('city','City',cities.map(c=>[c,c]))}
+          {pick('city','City',[...cities.map(c=>[c,c]), ...(noCity?[['?','City not recorded']]:[])])}
           {pick('type','Type',types.map(c=>[c,c]))}
           {pick('decision','Decision',[...Object.entries(DECISION),['none','Undecided']])}
-          <span>{shown.length} of {items.length}</span>
+          {[['hideGone','Hide sold and off market'],['owed','Has unpaid tax']].map(([k,l])=>(
+            <button key={k} type="button" className="flt flt-tog" aria-pressed={flt[k]} onClick={()=>setFlt(f=>({...f,[k]:!f[k]}))}>{l}</button>))}
+          <span role="status">{shown.length} of {items.length}</span>
+          {shown.length<items.length && <button type="button" className="linkish flt-clear" onClick={()=>setFlt(NO_FILTERS)}>Clear filters</button>}
         </div>}
         <div className="modal-body">
           {needAuth && (
@@ -1081,11 +1317,12 @@ function CloudPicker({normalize, onLoad, onClose}) {
                 {k ? <button type="button" className="th-sort" onClick={()=>sortBy(k)}>{h} <span aria-hidden="true">{on?(sort.dir>0?'▲':'▼'):'↕'}</span></button> : h}</th>;
             })}</tr></thead>
             <tbody>{rows.map(({it, price, r, ch}) => {
-              const on = sel.includes(it.id), full = !on && sel.length >= 4, s = statusOf(it);
+              const on = sel.includes(it.id), full = !on && sel.length >= SLOTS, s = statusOf(it);
+              const at = openAt(props, {id:it.id, version:chosen(it.id)});
               return (
                 <tr key={it.id} className={full?'dim':on?'on':''} onClick={()=>!full&&toggle(it.id)}>
                   <td><input type="checkbox" aria-label={`Select ${it.name||it.id}`} checked={on} disabled={full} onClick={e=>e.stopPropagation()} onChange={()=>toggle(it.id)}/></td>
-                  <td className="nm">{it.name || it.id}<div className="sub">{[it.type,it.city].filter(Boolean).join(' · ')}</div></td>
+                  <td className="nm">{it.name || it.id}{at>=0 && <span className="pill ok sm">Open{props[at].version!==chosen(it.id)?', other version':''}{isEdited(props[at],at)?', has edits':''}</span>}<div className="sub">{[it.type,it.city].filter(Boolean).join(' · ')}</div></td>
                   <td><StatusBadge p={it}/>{s?.state==='sold'&&s.sold_price!=null&&<div className="sub">for {fd(s.sold_price)}</div>}</td>
                   <td>{price?fd(price):'—'}</td>
                   <td>{fd(r?.ppsf||null)}</td>
@@ -1097,27 +1334,31 @@ function CloudPicker({normalize, onLoad, onClose}) {
                   <td>{it.tax_researched===undefined?'—':unpaidTax(it.tax_researched, it.tax_past_due)}</td>
                   <td>{DECISION[it.decision]||<span className="nf">Undecided</span>}</td>
                   <td onClick={e=>e.stopPropagation()}>{(it.versions?.length||0)>1
-                    ? <select className="m-ver" aria-label="Version" title={ver[it.id] ?? it.version} value={ver[it.id] ?? it.version} onChange={e=>setVer(v=>({...v,[it.id]:e.target.value}))}>
+                    ? <select className="m-ver" aria-label="Version" title={ver[it.id] ?? it.version} value={ver[it.id] ?? it.version} onChange={e=>{ setAsk(null); setVer(v=>({...v,[it.id]:e.target.value})); }}>
                         {it.versions.map((v,i)=><option key={v} value={v}>{v}{i===0?' (latest)':''}</option>)}</select>
                     : <span className="m-ver" title={it.version}>{it.version}</span>}</td>
                 </tr>);
             })}</tbody></table></div>}
         </div>
         <div className="modal-foot">
-          {!needAuth && (
-            <button className="btn btn-primary" disabled={!sel.length || busy} onClick={load}>
-              {busy ? 'Loading…' : `Load ${sel.length || ''}`}
-            </button>
-          )}
+          {!needAuth && items?.length>0 && (ask ? <>
+            <div className="alert warn foot-ask" role="alert">{lostText(plan(ask).lost)}</div>
+            <button className="btn btn-primary" onClick={()=>load(ask)}>Replace</button>
+            <button className="btn btn-ghost" autoFocus onClick={()=>setAsk(null)}>Back</button>
+          </> : <>
+            {busy || !ways.length ? <button className="btn btn-primary" disabled>{busy ? 'Loading…' : 'Load'}</button>
+              : ways.map(([m,l],i) => <button key={m} className={`btn ${i?'btn-ghost':'btn-primary'}`} onClick={()=>start(m)}>{l}</button>)}
+            <span className="foot-note" role="status">{[sel.length>0 && `${sel.length} selected${hidden?` (${hidden} hidden by the filters)`:''}`,
+              `${add.free} of ${SLOTS} slots free`, !fits && `${add.fresh} needed`].filter(Boolean).join(' · ')}</span>
+          </>)}
           {err && <span className="status status-err">{err}</span>}
           {!needAuth && auth && (
             <span style={{marginLeft:'auto',fontSize:11,color:'var(--muted)'}}>
-              {auth.email} · <a href="#" style={{color:'var(--muted)'}} onClick={e => { e.preventDefault(); signOut(); setItems(null); setSel([]); setErr(null); setNeedAuth(true); }}>Sign out</a>
+              {auth.email} · <a href="#" style={{color:'var(--muted)'}} onClick={e => { e.preventDefault(); signOut(); setItems(null); setSel([]); setAsk(null); setErr(null); setNeedAuth(true); }}>Sign out</a>
             </span>
           )}
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }
 
@@ -1718,7 +1959,7 @@ function Compare({props}) {
 }
 
 // Opens a share link: sign in, then load. Asks first if it would replace open properties.
-function ShareOpen({share, open, onLoad, onClose}) {
+function ShareOpen({share, open, back, onLoad, onClose}) {
   const [needAuth, setNeedAuth] = useState(!signedIn());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
@@ -1754,8 +1995,7 @@ function ShareOpen({share, open, onLoad, onClose}) {
     }).catch(e => setErr(e.message));
   }, [needAuth]);
   return (
-    <div className="modal-bg">
-      <div className="modal" role="dialog" aria-modal="true" aria-label="Open shared link">
+    <Dialog label="Open shared link" back={back} onClose={onClose}>
         <div className="modal-head">Open shared link<button className="btn btn-ghost" aria-label="Close" onClick={onClose}>✕</button></div>
         <div className="modal-body" style={{padding:16,fontSize:13,lineHeight:1.5}}>
           <div>This link opens {n} propert{n===1?'y':'ies'}{share.items.some(x=>x.edits.length)?', with the sender\'s edited inputs':''}.</div>
@@ -1767,8 +2007,7 @@ function ShareOpen({share, open, onLoad, onClose}) {
           {!needAuth && <button className="btn btn-primary" disabled={busy} onClick={load}>{busy?'Loading…':err?'Try again':open?'Replace and open':'Open'}</button>}
           <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }
 
@@ -1795,10 +2034,11 @@ function App() {
   const [status, setStatus] = useState(null);
   const [loadStatus, setLoadStatus] = useState(null);
   const [cloudOpen, setCloudOpen] = useState(false);
-  const fileInputRef = useRef(null);
+  const [ask, setAsk] = useState(null); // a file or paste waiting for a yes, see AskReplace
+  const fileInputRef = useRef(null), fileBtn = useRef(null), cloudBtn = useRef(null), pasteBtn = useRef(null);
   const [share, setShare] = useState(() => readShare(location.hash));
   React.useEffect(() => { // a link pasted into a tab that already has the site open
-    const f = () => { const x = readShare(location.hash); if (x) { setCloudOpen(false); setShare(x); } };
+    const f = () => { const x = readShare(location.hash); if (x) { setCloudOpen(false); setAsk(null); setShare(x); } };
     window.addEventListener('hashchange', f);
     return () => window.removeEventListener('hashchange', f);
   }, []);
@@ -1824,6 +2064,8 @@ function App() {
     if (!out.length) setTimeout(()=>setLoadStatus(x=>x?.warn?x:null), 4000);
   };
 
+  // Homes in these slots that a load would close
+  const losing = slots => slots.filter(i => !isFree(props[i],i)).map(i => ({name:shortName(props[i].name), edited:isEdited(props[i],i)}));
   // Load one or more .json files from data/ folder
   const handleFileLoad = (e) => {
     const files = Array.from(e.target.files);
@@ -1849,18 +2091,23 @@ function App() {
         const flat = dataArr.flatMap(d => Array.isArray(d) ? d : [d]);
         const st = loadMsg(flat);
         setStatus(null);
-        // One property goes into the current tab; several replace all four slots
-        if (flat.length === 1) {
-          const updated = [...props];
-          updated[tab] = normalize(flat[0], tab);
-          setProps(updated);
-          setLoadStatus({ok:true, msg:`Loaded into ${COLORS[tab]?'':''}${props[tab].name||'Property '+(String.fromCharCode(65+tab))}`});
-        } else {
-          setProps(fillSlots(flat.slice(0,SLOTS).map((d,i) => normalize(d, i)))); setTab(0);
-          setLoadStatus(st);
-        }
-        setView('overview'); setPane('results');
-        if (!st.warn) setTimeout(()=>setLoadStatus(x=>x?.warn?x:null), 3000);
+        // One property goes into the current tab, or the slot that already has it; several replace all four slots
+        const one = flat.length===1, open = one && flat[0]?.id ? props.findIndex(p => p.id===String(flat[0].id)) : -1, to = open>=0 ? open : tab;
+        const go = () => {
+          if (one) {
+            const updated = [...props];
+            updated[to] = normalize(flat[0], to);
+            setProps(updated); setTab(to);
+            setLoadStatus({ok:true, msg:`Loaded ${shortName(updated[to].name)}`});
+          } else {
+            setProps(fillSlots(flat.slice(0,SLOTS).map((d,i) => normalize(d, i)))); setTab(0);
+            setLoadStatus(st);
+          }
+          setView('overview'); setPane('results');
+          if (!st.warn) setTimeout(()=>setLoadStatus(x=>x?.warn?x:null), 3000);
+        };
+        const lost = losing(one ? [to] : [0,1,2,3]);
+        if (lost.length) setAsk({lost, go, back:fileBtn}); else go();
       })
       .catch(err => {
         setLoadStatus({ok:false, msg:err.message});
@@ -1974,17 +2221,12 @@ function App() {
     return flat;
   };
 
-  // Same slot rules as file loading: 1 → current tab, several → slots A–D
-  const loadFromCloud = items => {
-    if (items.length === 1) {
-      const updated = [...props];
-      updated[tab] = normalize(items[0], tab);
-      setProps(updated);
-    } else {
-      setProps(fillSlots(items.slice(0,SLOTS).map((d,i) => normalize(d, i)))); setTab(0);
-    }
+  // The picker worked out the slots (planLoad) and fetched only what isn't open yet
+  const loadFromCloud = ({out, at}, full) => {
+    const n = Object.keys(full).length;
+    setProps(out.map((o,i) => !o ? blank(i) : o.pick!=null ? normalize(full[o.pick], i) : props[o.keep])); setTab(at);
     setCloudOpen(false); setView('overview'); setPane('results'); setStatus(null);
-    setLoadStatus({ok:true, msg:`Loaded ${items.length} from cloud`});
+    setLoadStatus({ok:true, msg: n ? `Loaded ${n} from cloud` : 'Already open'});
     setTimeout(()=>setLoadStatus(x=>x?.warn?x:null), 3000);
   };
 
@@ -1996,8 +2238,13 @@ function App() {
       const data = JSON.parse(txt);
       // Accept: array, single object, or {properties:[...]}
       const arr = Array.isArray(data) ? data : data.properties ? data.properties : [data];
-      setProps(fillSlots(arr.slice(0,SLOTS).map((d,i) => normalize(d, i)))); setTab(0); setView('overview');
-      setStatus(loadMsg(arr)); setLoadStatus(null); setPasteOpen(false); setPane('results');
+      const next = fillSlots(arr.slice(0,SLOTS).map((d,i) => normalize(d, i)));
+      const go = () => {
+        setProps(next); setTab(0); setView('overview');
+        setStatus(loadMsg(arr)); setLoadStatus(null); setPasteOpen(false); setPane('results');
+      };
+      const lost = losing([0,1,2,3]);
+      if (lost.some(x=>x.edited)) setAsk({lost, go, back:pasteBtn}); else go();
     } catch(e) {
       setStatus({ok:false, msg:`Parse error: ${e.message}`});
     }
@@ -2025,6 +2272,7 @@ function App() {
             <span className={`status ${loadStatus.warn?'status-warn':loadStatus.ok?'status-ok':'status-err'}`}>{loadStatus.msg}{loadStatus.warn&&<button className="x" aria-label="Dismiss" onClick={()=>setLoadStatus(null)}>✕</button>}</span>
           )}
           <button
+            ref={fileBtn}
             className="btn btn-ghost"
             title="Load a saved property JSON from data/ folder. Single file = loads into current tab. Multiple files = loads all."
             onClick={()=>fileInputRef.current?.click()}
@@ -2032,7 +2280,7 @@ function App() {
             📂 Load<span className="desk-only"> Saved</span>
           </button>
           {CLOUD_API && GOOGLE_CLIENT_ID && (
-            <button className="btn btn-ghost" title="Load up to 4 saved properties from the cloud"
+            <button ref={cloudBtn} className="btn btn-ghost" title="Load up to 4 saved properties from the cloud"
               onClick={()=>setCloudOpen(true)}>☁ <span className="desk-only">Load from cloud</span><span className="phone-only">Cloud</span></button>
           )}
           {CLOUD_API && GOOGLE_CLIENT_ID && props.some(canShare) && (
@@ -2055,7 +2303,7 @@ function App() {
         {/* Left */}
         <div className="left-panel">
           <div className="paste-zone">
-            <button className="paste-toggle" aria-expanded={pasteOpen} onClick={()=>setPasteOpen(!pasteOpen)}>{pasteOpen?'▾':'▸'} Paste Claude research JSON</button>
+            <button ref={pasteBtn} className="paste-toggle" aria-expanded={pasteOpen} onClick={()=>setPasteOpen(!pasteOpen)}>{pasteOpen?'▾':'▸'} Paste Claude research JSON</button>
             {pasteOpen && <div className="paste-body">
               <textarea className="paste-area" aria-label="Claude research JSON" placeholder='[{"name":"123 Main...","price":"650000",...}]'
                 value={paste} onChange={e=>{setPaste(e.target.value);setStatus(null)}} spellCheck={false}/>
@@ -2085,7 +2333,7 @@ function App() {
           <div className="scenario-bar">
             <span className="scen-lbl">Scenario:</span>
             {['conservative','base','optimistic'].map(s=>(
-              <button key={s} className={`scen-btn${scenario===s?' active':''}`} onClick={()=>applyScenario(s)}>
+              <button key={s} className={`scen-btn${scenario===s?' active':''}`} aria-pressed={scenario===s} onClick={()=>applyScenario(s)}>
                 {s.charAt(0).toUpperCase()+s.slice(1)}
               </button>
             ))}
@@ -2093,7 +2341,7 @@ function App() {
           </div>
           <div className="res-tabs">
             {[['overview','Overview'],['proforma','30-Yr Pro Forma'],['compare','Compare All'],...(props[tab].id?DETAIL_TABS:[])].map(([id,lbl])=>(
-              <button key={id} className={`res-tab${view===id?' active':''}`} onClick={()=>setView(id)}>{lbl}</button>
+              <button key={id} className={`res-tab${view===id?' active':''}`} aria-pressed={view===id} onClick={()=>setView(id)}>{lbl}</button>
             ))}
           </div>
           <div className="res-body">
@@ -2119,8 +2367,9 @@ function App() {
           <button key={id} className={pane===id?'active':''} aria-pressed={pane===id} onClick={()=>setPane(id)}>{lbl}</button>
         ))}
       </div>
-      {share && <ShareOpen key={JSON.stringify(share)} share={share} open={loaded} onLoad={openShare} onClose={closeShare}/>}
-      {cloudOpen && <CloudPicker normalize={normalize} onLoad={loadFromCloud} onClose={()=>setCloudOpen(false)}/>}
+      {share && <ShareOpen key={JSON.stringify(share)} share={share} open={loaded} back={cloudBtn} onLoad={openShare} onClose={closeShare}/>}
+      {ask && <AskReplace ask={ask} onClose={()=>setAsk(null)}/>}
+      {cloudOpen && <CloudPicker normalize={normalize} props={props} tab={tab} back={cloudBtn} onLoad={loadFromCloud} onClose={()=>setCloudOpen(false)}/>}
     </div>
   );
 }
