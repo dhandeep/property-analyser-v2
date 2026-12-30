@@ -365,45 +365,84 @@ const notesByKey = meta => Object.fromEntries(
   Object.entries(meta?.notes || {}).map(([k,v]) => [FIELD_ALIAS[k] || k, String(v)]));
 
 // ─── CLOUD (read-only) ───────────────────────────────────────────────────────
-// Function URL from `sam deploy` output (not a secret). Empty = cloud disabled.
-const CLOUD_API = '';
-const PASS_KEY = 'pa_cloud_passcode';
-const getPass  = () => { try { return localStorage.getItem(PASS_KEY); } catch { return null; } };
-const setPass  = v => { try { v ? localStorage.setItem(PASS_KEY, v) : localStorage.removeItem(PASS_KEY); } catch {} };
+// Both are public, not secrets. Empty = cloud disabled (button hidden).
+const CLOUD_API = '';         // Lambda function URL from `sam deploy` output
+const GOOGLE_CLIENT_ID = '';  // OAuth web client ID from Google Cloud Console
 
-// GET from the cloud API; asks for the passcode once, and again after a 401.
+// Google ID token, kept in memory only: it lasts about an hour and is gone on reload.
+let auth = null; // {token, email, exp}
+try { localStorage.removeItem('pa_cloud_passcode'); } catch {} // from the old passcode version
+
+class NeedSignIn extends Error {}
+const jwtClaims = t => {
+  try { return JSON.parse(atob(t.split('.')[1].replace(/-/g,'+').replace(/_/g,'/'))); } catch { return {}; }
+};
+const setAuth = token => { const c = jwtClaims(token); auth = {token, email: c.email || '', exp: (c.exp || 0) * 1000}; };
+const signedIn = () => !!auth && auth.exp - 60_000 > Date.now();
+
+// Load Google Identity Services once, only when the cloud picker is opened
+let gisReady = null, gisCallback = null;
+const loadGis = () => gisReady ??= new Promise((resolve, reject) => {
+  const sc = document.createElement('script');
+  sc.src = 'https://accounts.google.com/gsi/client'; sc.async = true;
+  sc.onload = () => {
+    window.google.accounts.id.initialize({
+      client_id: GOOGLE_CLIENT_ID, auto_select: true, use_fedcm_for_prompt: true,
+      callback: r => { setAuth(r.credential); gisCallback?.(); },
+    });
+    resolve(window.google.accounts.id);
+  };
+  sc.onerror = () => { gisReady = null; reject(new Error('Could not load Google sign-in')); };
+  document.head.appendChild(sc);
+});
+const signOut = () => { auth = null; try { window.google?.accounts.id.disableAutoSelect(); } catch {} };
+
 async function cloudGet(path) {
-  if (!CLOUD_API) throw new Error('Cloud not configured');
-  for (let attempt = 0; attempt < 2; attempt++) {
-    let pass = getPass();
-    if (!pass) {
-      pass = window.prompt(attempt ? 'Wrong passcode — try again:' : 'Cloud passcode:');
-      if (!pass) throw new Error('Passcode required');
-      setPass(pass);
-    }
-    const res = await fetch(CLOUD_API.replace(/\/+$/, '') + path, { headers: { 'x-passcode': pass } });
-    if (res.status === 401) { setPass(null); continue; }
-    if (!res.ok) throw new Error(`Cloud error ${res.status}`);
-    return res.json();
-  }
-  throw new Error('Wrong passcode');
+  if (!signedIn()) throw new NeedSignIn('Sign in to continue');
+  const res = await fetch(CLOUD_API.replace(/\/+$/, '') + path, { headers: { authorization: `Bearer ${auth.token}` } });
+  if (res.status === 401) { auth = null; throw new NeedSignIn('Session expired. Sign in again.'); }
+  if (res.status === 403) { const e = auth?.email; signOut(); throw new NeedSignIn(`${e || 'This account'} isn't allowed. Try another Google account.`); }
+  if (!res.ok) throw new Error(`Cloud error ${res.status}`);
+  return res.json();
 }
 
 function CloudPicker({onLoad, onClose}) {
   const [items, setItems] = useState(null);
   const [err, setErr] = useState(null);
+  const [needAuth, setNeedAuth] = useState(!signedIn());
   const [sel, setSel] = useState([]);
   const [busy, setBusy] = useState(false);
+  const btnRef = useRef(null);
+
+  const fetchList = () => {
+    setErr(null);
+    cloudGet('/properties')
+      .then(d => { setItems(d.items || []); setNeedAuth(false); })
+      .catch(e => { if (e instanceof NeedSignIn) { setNeedAuth(true); setItems(null); } setErr(e.message); });
+  };
   React.useEffect(() => {
-    cloudGet('/properties').then(d => setItems(d.items || [])).catch(e => setErr(e.message));
+    gisCallback = fetchList;
+    if (signedIn()) fetchList();
+    return () => { gisCallback = null; };
   }, []);
+  React.useEffect(() => {
+    if (!needAuth) return;
+    loadGis().then(id => {
+      if (btnRef.current) id.renderButton(btnRef.current, {theme:'filled_black', size:'medium', text:'signin_with'});
+      id.prompt(); // one tap / silent sign-in when you've used it before
+    }).catch(e => setErr(e.message));
+  }, [needAuth]);
+
   const toggle = id => setSel(s => s.includes(id) ? s.filter(x => x !== id) : s.length < 4 ? [...s, id] : s);
   const load = async () => {
     setBusy(true); setErr(null);
     try {
       const full = await Promise.all(sel.map(id => cloudGet('/properties/' + encodeURIComponent(id))));
       onLoad(full);
-    } catch (e) { setErr(e.message); setBusy(false); }
+    } catch (e) {
+      if (e instanceof NeedSignIn) setNeedAuth(true);
+      setErr(e.message); setBusy(false);
+    }
   };
   return (
     <div className="modal-bg" onClick={e => e.target === e.currentTarget && onClose()}>
@@ -413,7 +452,13 @@ function CloudPicker({onLoad, onClose}) {
           <button className="btn btn-ghost" onClick={onClose}>✕</button>
         </div>
         <div className="modal-body">
-          {!items && !err && <div className="modal-row" style={{cursor:'default',color:'var(--muted)'}}>Loading…</div>}
+          {needAuth && (
+            <div style={{padding:'14px 16px',display:'flex',flexDirection:'column',gap:10,alignItems:'flex-start'}}>
+              <span style={{fontSize:12,color:'var(--muted)'}}>Sign in with an allowed Google account.</span>
+              <div ref={btnRef} className="gsi-btn"/>
+            </div>
+          )}
+          {!needAuth && !items && !err && <div className="modal-row" style={{cursor:'default',color:'var(--muted)'}}>Loading…</div>}
           {items && !items.length && <div className="modal-row" style={{cursor:'default',color:'var(--muted)'}}>No saved properties yet</div>}
           {items && items.map(it => {
             const on = sel.includes(it.id), full = !on && sel.length >= 4;
@@ -427,11 +472,17 @@ function CloudPicker({onLoad, onClose}) {
           })}
         </div>
         <div className="modal-foot">
-          <button className="btn btn-primary" disabled={!sel.length || busy} onClick={load}>
-            {busy ? 'Loading…' : `Load ${sel.length || ''}`}
-          </button>
+          {!needAuth && (
+            <button className="btn btn-primary" disabled={!sel.length || busy} onClick={load}>
+              {busy ? 'Loading…' : `Load ${sel.length || ''}`}
+            </button>
+          )}
           {err && <span className="status status-err">{err}</span>}
-          <span style={{marginLeft:'auto',fontSize:11,color:'var(--muted)'}}>{sel.length}/4 selected</span>
+          {!needAuth && auth && (
+            <span style={{marginLeft:'auto',fontSize:11,color:'var(--muted)'}}>
+              {auth.email} · <a href="#" style={{color:'var(--muted)'}} onClick={e => { e.preventDefault(); signOut(); setItems(null); setSel([]); setErr(null); setNeedAuth(true); }}>Sign out</a>
+            </span>
+          )}
         </div>
       </div>
     </div>
@@ -998,7 +1049,7 @@ function App() {
           >
             📂 Load Saved
           </button>
-          {CLOUD_API && (
+          {CLOUD_API && GOOGLE_CLIENT_ID && (
             <button className="btn btn-ghost" title="Load up to 4 saved properties from the cloud"
               onClick={()=>setCloudOpen(true)}>☁ Load from cloud</button>
           )}

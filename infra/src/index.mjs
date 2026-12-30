@@ -1,13 +1,14 @@
 // Read-only API for the property-analyser DynamoDB table.
 //   GET /properties       → [{id, name, type, price}, ...]
 //   GET /properties/{id}  → full item
-// Every request needs an x-passcode header matching the SSM SecureString
-// named by PASSCODE_PARAM. CORS is handled by the function URL config.
+// Every request needs "Authorization: Bearer <Google ID token>" for an email
+// listed in the SSM parameter ALLOWED_EMAILS_PARAM (comma-separated).
+// CORS is handled by the function URL config.
 
-import { createHash, timingSafeEqual } from 'node:crypto';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, GetCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
 import { SSMClient, GetParameterCommand } from '@aws-sdk/client-ssm';
+import { AuthError, createVerifier, googleJwks } from './google-auth.mjs';
 
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,99}$/;
 
@@ -17,22 +18,19 @@ const json = (statusCode, body) => ({
   body: JSON.stringify(body),
 });
 
-// Compare SHA-256 digests so lengths always match and timing doesn't leak.
-const sameSecret = (a, b) => {
-  const h = s => createHash('sha256').update(String(s)).digest();
-  return timingSafeEqual(h(a), h(b));
-};
-
-export function createHandler({ getPasscode, ddb, table }) {
+export function createHandler({ authorize, ddb, table }) {
   return async event => {
     const method = event.requestContext?.http?.method;
     const path = (event.rawPath || '/').replace(/\/+$/, '') || '/';
 
     if (method !== 'GET') return json(405, { error: 'method not allowed' });
 
-    const given = event.headers?.['x-passcode'];
-    if (!given || !sameSecret(given, await getPasscode())) {
-      return json(401, { error: 'unauthorized' });
+    try {
+      await authorize(event.headers?.authorization);
+    } catch (err) {
+      if (err instanceof AuthError) return json(err.status, { error: err.status === 403 ? 'forbidden' : 'unauthorized' });
+      console.error(err);
+      return json(500, { error: 'internal error' });
     }
 
     try {
@@ -72,19 +70,22 @@ export function createHandler({ getPasscode, ddb, table }) {
 
 // ── Lambda wiring ────────────────────────────────────────────────────────────
 const ssm = new SSMClient({});
-let passcode; // cached for the life of the container
-const getPasscode = async () => {
-  if (passcode == null) {
-    const out = await ssm.send(new GetParameterCommand({
-      Name: process.env.PASSCODE_PARAM, WithDecryption: true,
-    }));
-    passcode = out.Parameter.Value;
+let allowed = null, allowedAt = 0; // re-read every 5 minutes so list edits apply quickly
+const getAllowedEmails = async () => {
+  if (!allowed || Date.now() - allowedAt > 300_000) {
+    const out = await ssm.send(new GetParameterCommand({ Name: process.env.ALLOWED_EMAILS_PARAM }));
+    allowed = out.Parameter.Value.split(',').map(e => e.trim().toLowerCase()).filter(Boolean);
+    allowedAt = Date.now();
   }
-  return passcode;
+  return allowed;
 };
 
 export const handler = createHandler({
-  getPasscode,
+  authorize: createVerifier({
+    clientId: process.env.GOOGLE_CLIENT_ID,
+    getAllowedEmails,
+    getJwks: googleJwks(),
+  }),
   ddb: DynamoDBDocumentClient.from(new DynamoDBClient({})),
   table: process.env.TABLE_NAME,
 });
