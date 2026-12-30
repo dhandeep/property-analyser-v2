@@ -114,6 +114,25 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
 .m-val.neg{color:var(--red)}
 .m-val.warn{color:var(--yellow)}
 .m-sub{font-size:10px;color:var(--muted);margin-top:4px}
+/* Overview tiles are buttons: select one to read what the number means */
+.metric.tap{padding:0}
+.m-btn{display:block;width:100%;padding:14px 16px;background:none;border:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.metric.tap:has(.m-why) .m-btn{padding-bottom:8px}
+.m-btn:hover{background:var(--surface2)}
+.m-btn:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.m-btn>span{display:block}
+.m-btn .m-lbl{text-decoration:underline dotted;text-decoration-color:#6B7E94;text-underline-offset:3px}
+.m-why{padding:0 16px 14px;font-size:12px;line-height:1.45;overflow-wrap:anywhere}
+.plain{margin-bottom:16px;padding:14px 16px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface);font-size:14px;overflow-wrap:anywhere}
+.plain p+p{margin-top:4px}
+.plain .sub,.mm .sub{font-size:11px;color:#A9B8C7}
+.plain .sub{margin-top:8px}
+.mm{max-width:620px}
+.mm .vals{margin-bottom:10px}
+.mm tr:last-child td{border-bottom:none}
+.mm tr.tot td{background:var(--surface2);font-weight:600}
+.scen-cmp .pill{margin-left:6px}
+.field-scen{grid-column:1 / -1;margin:-2px 0 4px;font-size:11px;line-height:1.4;color:var(--accent)}
 
 /* Exit grid */
 .section-title{font-size:10px;font-weight:600;color:var(--muted);letter-spacing:.07em;text-transform:uppercase;margin-bottom:8px}
@@ -474,6 +493,29 @@ const fcls = (v, thresholds, inverse=false) => {
   return 'warn';
 };
 
+// ─── INPUT CHECKS ────────────────────────────────────────────────────────────
+// calc() counts a blank as 0, so these say which inputs are blank or can't work.
+// Always pass the scenario-applied property: a scenario can supply the rate.
+const given = v => Number.isFinite(parseFloat(v));
+const holdYrs = p => parseFloat(p.hold)||5; // same fallback as calc()
+const yrs = n => `${n} year${n===1?'':'s'}`;
+const noRate = p => (parseFloat(p.dp_pct)||0)<100 && !(parseFloat(p.ir_pct)>0);
+const andList = l => l.length<2 ? l.join('') : `${l.slice(0,-1).join(', ')} and ${l[l.length-1]}`;
+const BLANK_COST = [['rent_mo','rent'],['ptax','property tax'],['ins','insurance']];
+// k: 'rate' and 'dp' spoil every result, 'hold' only the ones after a sale, 'blank' leaves results incomplete
+const inputIssues = p => {
+  const dp=parseFloat(p.dp_pct)||0, h=holdYrs(p), gone=BLANK_COST.filter(([k])=>!given(p[k])).map(([,l])=>l);
+  return [
+    noRate(p) && {k:'rate', text:`${given(p.ir_pct)?`The interest rate is ${parseFloat(p.ir_pct)}%`:'No interest rate is entered'}, but there is a loan. ${parseFloat(p.ir_pct)<0?'':'The model treats that loan as free, with no payments and nothing owed at sale. '}Don't trust these results until you enter a rate.`},
+    dp>100 && {k:'dp', text:`The down payment is ${dp}%, which is more than the price. These results are wrong until it is 100% or less.`},
+    dp<0 && {k:'dp', text:`The down payment is ${dp}%. These results are wrong until it is 0% or more.`},
+    h>30 && {k:'hold', text:`The hold is ${h} years, but only 30 years of cash flow are counted. Total profit, out-of-pocket cash and IRR are wrong.`},
+    h<1 && {k:'hold', text:`The hold is ${yrs(h)}. Total profit, out-of-pocket cash and IRR are wrong until it is 1 year or more.`},
+    gone.length>0 && {k:'blank', text:`No ${gone.length<3?gone.join(' or '):'rent, property tax or insurance'} entered, so ${gone.length===1?'it is':'they are'} counted as $0. These results are incomplete.`},
+  ].filter(Boolean);
+};
+const spoiled = p => inputIssues(p).some(x=>x.k==='rate'||x.k==='dp');
+
 // ─── DEFAULTS ────────────────────────────────────────────────────────────────
 const SCENARIOS = {
   conservative:{appx_pct:'3.0',rent_grow_pct:'2.0',ir_pct:'7.5',vac_pct:'6',exit_cap_pct:'5.5'},
@@ -482,6 +524,13 @@ const SCENARIOS = {
 };
 // A scenario is a temporary layer over the inputs: it never changes them
 const withScenario = (p, sc) => sc ? withoutFlags({...p, ...SCENARIOS[sc]}, Object.keys(SCENARIOS[sc])) : p;
+// What a scenario changes: name, and which direction makes results look better
+const SCEN_INPUT = {appx_pct:['appreciation',1], rent_grow_pct:['rent growth',1], ir_pct:['interest rate',-1], vac_pct:['vacancy',-1], exit_cap_pct:['exit cap rate',-1]};
+// odd: goes the "wrong" way, i.e. rosier than yours in Conservative or worse than yours in Optimistic
+const scenarioDiffs = (own, sc) => Object.entries(SCENARIOS[sc]||{}).map(([k,v]) => {
+  const [name,up]=SCEN_INPUT[k], mine=parseFloat(own[k]), d=k==='ir_pct'&&mine<=0 ? NaN : (parseFloat(v)-mine)*up; // no rate: nothing to compare
+  return {k, name, v, mine, same:d===0, odd:sc==='conservative' ? d>0 : sc==='optimistic' && d<0};
+}).filter(x=>!x.same);
 const SAMPLES = [
   {name:'Sample house',type:'SFH',price:'650000',arv:'650000',closing:'13000',reno:'0',
    hoa_mo:'0',yr_built:'2005',sqft:'1800',beds:'3',baths:'2',
@@ -1191,7 +1240,7 @@ function Field({label, tip, value, onChange, auto, type='number', placeholder, s
   const id = React.useId();
   const [open, setOpen] = useState(false);
   const locked = scen!=null; // the scenario sets this value
-  const fullTip = locked ? `Set by the scenario. Your value (${value||'none'}) is kept. Turn the scenario off to edit it.`
+  const fullTip = locked ? [note && `Research note: ${note}`, tip].filter(Boolean).join('\n\n')
     : [edit && `You changed this. Loaded value: ${edit.was||'none'}`, flag && flag.text, note && `Research note: ${note}`, tip].filter(Boolean).join('\n\n');
   const showNote = open && !!fullTip;
   const text = <>{label}{locked ? <span className="flag-badge scen">SCENARIO</span>
@@ -1200,14 +1249,14 @@ function Field({label, tip, value, onChange, auto, type='number', placeholder, s
     <div className={`field${locked?' flag-scen':flag?' flag-'+flag.kind:''}`}>
       <span className="field-lbl" data-tip={!showNote && fullTip || undefined}>
         {fullTip
-          ? <button type="button" id={id+'l'} className={`lbl-btn${note&&!locked?' has-note':''}`} aria-expanded={showNote} aria-controls={showNote?id+'n':undefined} onClick={()=>setOpen(!open)}>{text}</button>
+          ? <button type="button" id={id+'l'} className={`lbl-btn${note?' has-note':''}`} aria-expanded={showNote} aria-controls={showNote?id+'n':undefined} onClick={()=>setOpen(!open)}>{text}</button>
           : <label id={id+'l'} htmlFor={id}>{text}</label>}
         {edit && !locked && <button className="flag-badge edited" aria-label={`Reset ${label} to ${edit.was||'none'}`} onClick={edit.reset}>EDITED ↺</button>}
       </span>
       <input
         id={id}
         aria-labelledby={id+'l'}
-        aria-describedby={showNote?id+'n':undefined}
+        aria-describedby={[locked&&id+'s', showNote&&id+'n'].filter(Boolean).join(' ')||undefined}
         className={`field-inp${auto?' auto':''}`}
         type={auto||locked ? 'text' : type}
         value={locked ? scen : auto ? (value??'—') : (value??'')}
@@ -1216,6 +1265,7 @@ function Field({label, tip, value, onChange, auto, type='number', placeholder, s
         placeholder={flag?.kind==='missing' ? 'missing' : placeholder}
         step={step}
       />
+      {locked && <div className="field-scen" id={id+'s'}>The scenario sets this. Your value ({value||'none'}) is kept; turn the scenario off to edit it.</div>}
       {showNote && <div className="field-note" id={id+'n'}>{fullTip}</div>}
     </div>
   );
@@ -1384,7 +1434,7 @@ function GrowthCheck({p, r}) {
             <tr key={k}><td>{l}</td><td><b>{v}%</b></td>{GROWTH_YEARS.map(n=><td key={n}>{m?pctv(m[`${k}_growth_${n}yr_pct`]):<span className="nf">Not researched</span>}</td>)}</tr>)}</tbody>
         </table></div>
         <div className="pf-scroll"><table className="r-table num">
-          <thead><tr><th>After {p.hold||5} years</th><th>At {a}%</th>{a!==3&&<th>At 3%</th>}</tr></thead>
+          <thead><tr><th>After {yrs(holdYrs(p))}</th><th>At {a}%</th>{a!==3&&<th>At 3%</th>}</tr></thead>
           <tbody>{row('Sale price',fd,'sale')}{row('Total profit',fd,'profit',true)}{row('IRR',fp,'irr',true)}</tbody>
         </table></div>
       </div>
@@ -1435,6 +1485,95 @@ function GapNote({p}) {
                  c.defaulted && `${c.defaulted} defaulted`].filter(Boolean);
   if (!parts.length) return null;
   return <div className="gap-note">⚠ These results use inputs that weren't in the data: {parts.join(', ')}. Check the highlighted input fields.</div>;
+}
+
+// Says when results are wrong or incomplete because of an input. p has the scenario applied.
+function InputWarnings({p, name}) {
+  return inputIssues(p).map(x => <div key={x.k} className={x.k==='blank'?'gap-note':'alert'}>{name && <b>{name}: </b>}{x.text}</div>);
+}
+
+// Fixed sentences filled from calc(). States results only: no verdict, no score.
+function PlainWords({p, r, scenario}) {
+  const bad=inputIssues(p), has=k=>bad.some(x=>x.k===k), h=holdYrs(p), m=Math.abs(r.cf_mo), t=fd(Math.abs(r.profit));
+  const top = (flagList(p,'red_flags')||[])[0], noRent = !given(p.rent_mo);
+  const out = [['ptax','property tax'],['ins','insurance']].filter(([k])=>!given(p[k])).map(([,l])=>l);
+  const month = m<25 ? `${noRent?'it':'As a rental, it'} would about break even each month in the first year.`
+    : r.cf_mo<0 ? `${noRent?'you':'As a rental, you'}'d add about ${fd(m)} a month in the first year.`
+    : `${noRent?'it':'As a rental, it'} would leave about ${fd(m)} a month in the first year.`;
+  return (
+    <div className="plain">
+      <div className="section-title">In plain words</div>
+      {spoiled(p) ? <p>{has('rate') ? 'Enter an interest rate' : 'Fix the down payment'} to see what this home would cost or earn.</p> : <>
+        <p>{noRent && 'No rent is entered. Without it, '}{month}{out.length>0 && ` That leaves out ${andList(out)}, not entered yet.`}</p>
+        <p>{Math.round(r.tcash)===0 ? 'The model shows no cash needed up front' : `You need ${fd(r.tcash)} up front`}{given(p.closing)?'.':', before closing costs, which are not entered.'}</p>
+        <p>{has('hold') ? 'Enter a hold of 1 to 30 years to see the total profit or loss.'
+          : Math.abs(r.profit)<500 ? `After ${yrs(h)} and a sale, the model shows about break-even.`
+          : `After ${yrs(h)} and a sale, the model shows a ${t} ${r.profit<0?'loss':'profit'}.`}</p></>}
+      {top!=null && String(top).trim() && <p>Top red flag: {String(top)}</p>}
+      <p className="sub">{scenario && <>Uses the {words(scenario)} scenario in place of some of your inputs. </>}These are model results from the inputs, not a forecast.</p>
+    </div>
+  );
+}
+
+// First-year cash flow as one month of money in and out. The last line is r.cf_mo.
+function MonthlyMoney({p, r}) {
+  const other=parseFloat(p.other_mo)||0, needRent=!given(p.rent_mo)&&!r.gyr, nr=noRate(p);
+  const names = {landscape:'landscaping and utilities', other_exp:'other expenses', rep_pct:'repairs', capex_pct:'big replacements'};
+  // No value at all reads "Not entered"; half a value says which half is absent
+  const two = (a,b) => { const g=[a,b].filter(k=>!given(p[k])); return g.length===2 ? {none:'Not entered'} : {sub:g.length ? `${words(names[g[0]])} not entered` : ''}; };
+  const rows = [
+    {l:other&&!given(p.rent_mo)?'Other income after vacancy':other?'Rent and other income after vacancy':'Rent after vacancy', x:r.egi/12, none:needRent&&'Not entered',
+     sub:[other&&!given(p.rent_mo)&&'Rent not entered', given(p.vac_pct)?`${parseFloat(p.vac_pct)}% vacancy`:'Vacancy not entered'].filter(Boolean).join(', ')},
+    {k:'loan', l:'Loan payment', x:-r.mp, none:nr&&'Needs an interest rate', sub:!nr&&!r.mp?'No loan':''},
+    {k:'tax', l:'Property tax', x:-(parseFloat(p.ptax)||0)/12, none:!given(p.ptax)&&'Not entered'},
+    {k:'ins', l:'Insurance', x:-(parseFloat(p.ins)||0)/12, none:!given(p.ins)&&'Not entered'},
+    {k:'hoa', l:'HOA', x:-r.hoa_yr/12, none:!given(p.hoa_mo)&&'Not entered'},
+    {l:'Management', x:-r.mgmt_c/12, none:!given(p.mgmt_pct)?'Not entered':needRent&&'Needs a rent'},
+    {l:'Landscaping, utilities and other', x:-((parseFloat(p.landscape)||0)+(parseFloat(p.other_exp)||0))/12, ...two('landscape','other_exp')},
+    {k:'save', l:'Set aside for repairs and big replacements', x:-(r.rep_c+r.cpx_c)/12, ...two('rep_pct','capex_pct')},
+  ].map(q=>({...q, d:Math.round(q.x)}));
+  // Whole dollars must add up to the cash flow shown above, so the rows with the most rounding absorb the difference (loan last: it is shown elsewhere)
+  const total=Math.round(r.cf_mo); let off=total-rows.reduce((s,q)=>s+q.d,0); const step=Math.sign(off);
+  [...rows].filter(q=>!q.none).sort((a,b)=>(a.k==='loan')-(b.k==='loan') || step*((b.x-b.d)-(a.x-a.d))).forEach(q=>{ if (off) { q.d+=step; off-=step; } });
+  const save=rows[rows.length-1], bills=rows.slice(0,-1), left=bills.reduce((s,q)=>s+q.d,0);
+  const live=rows.filter(q=>['loan','tax','ins','hoa'].includes(q.k)), liveName=q=>q.k==='loan'?'the loan':q.k==='hoa'?'HOA':q.l.toLowerCase();
+  const liveNone=live.filter(q=>q.none).map(liveName), liveIn=live.filter(q=>!q.none&&!(q.k==='loan'&&!r.mp)).map(liveName);
+  const partial = nr ? 'Loan payment not counted' : bills.some(q=>q.none) ? 'Rows without a value are not counted' : '';
+  const dp=parseFloat(p.dp_pct)||0, spoilt=spoiled(p);
+  const Row = ({q}) => <tr><td>{q.l}{q.sub && <div className="sub">{q.sub}</div>}</td><td>{q.none ? <span className="nf">{q.none}</span> : fd(q.d)}</td></tr>;
+  return (
+    <div className="r-sec mm">
+      <div className="section-title">Where the money goes each month</div>
+      <div className="vals"><table className="r-table num"><tbody>
+        {bills.map(q=><Row key={q.l} q={q}/>)}
+        <tr className="tot"><td>Left after bills{partial && <div className="sub">{partial}</div>}</td><td className={left<0?'neg':''}>{fd(left)}</td></tr>
+        <Row q={save}/>
+        <tr className="tot"><td>Monthly cash flow, first year{partial && <div className="sub">{partial}</div>}</td><td className={total<0?'neg':total>0&&!spoilt?'pos':''}>{fd(total)}</td></tr>
+      </tbody></table></div>
+      <div className="r-note"><b>If you lived here:</b> {spoilt ? `${nr?'enter an interest rate':'fix the down payment'} to see the monthly cost.` : <>
+        {liveIn.length ? `about ${fd(-live.reduce((s,q)=>s+q.d,0))} a month for ${andList(liveIn)}, with no rent coming in.` : 'no monthly costs are entered yet.'}
+        {liveNone.length>0 && ` Not entered, so not counted: ${andList(liveNone)}.`}
+        {dp<100 ? ` This uses the model's loan terms: ${dp}% down at ${parseFloat(p.ir_pct)}% over ${yrs(parseFloat(p.term)||30)}. Rates for owner-occupiers may differ.` : ' The model has no loan.'} Upkeep is not included.</>}</div>
+    </div>
+  );
+}
+
+// own = the property without the scenario
+function ScenarioNote({own, scenario}) {
+  const diffs = scenario ? scenarioDiffs(own, scenario) : [], nm=words(scenario||''), odd=diffs.some(d=>d.odd);
+  if (!scenario) return null;
+  return (
+    <div className="r-sec mm scen-cmp">
+      <div className="section-title">What the {scenario} scenario changes</div>
+      {odd && <div className="gap-note">{nm} is {scenario==='conservative'?'rosier':'worse'} than your own number on some inputs, marked below.</div>}
+      {!diffs.length ? <div className="r-note">Nothing: your inputs already match it.</div> :
+      <div className="vals"><table className="r-table num">
+        <thead><tr><th>Input</th><th>Yours</th><th>{nm}</th></tr></thead>
+        <tbody>{diffs.map(d=><tr key={d.k}><td>{words(d.name)}{d.odd && <span className="pill warn">{scenario==='conservative'?'Rosier than yours':'Worse than yours'}</span>}</td>
+          <td>{Number.isFinite(d.mine)?`${d.mine}%`:<span className="nf">Not entered</span>}{own._orig?.[d.k] && <div className="sub">loaded: {own._orig[d.k].v||'none'}{own._orig[d.k].v?'%':''}</div>}</td><td>{d.v}%</td></tr>)}</tbody>
+      </table></div>}
+    </div>
+  );
 }
 
 // ─── PRINT SUMMARY ───────────────────────────────────────────────────────────
@@ -1495,60 +1634,63 @@ function PrintSummary({p, r, be, scenario}) {
     </div>, document.body);
 }
 
-function Overview({p, r, scenario}) {
+// A result tile. Selecting it opens one sentence on what the number means.
+function Metric({lbl, val, cls='', sub, why}) {
+  const [open, setOpen] = useState(false), id = React.useId();
+  return (
+    <div className="metric tap">
+      <button type="button" className="m-btn" aria-expanded={open} aria-controls={open?id:undefined} onClick={()=>setOpen(!open)}>
+        <span className="m-lbl">{lbl}</span><span className={`m-val ${cls}`}>{val}</span><span className="m-sub">{sub}</span>
+      </button>
+      {open && <div className="m-why" id={id}>{why}</div>}
+    </div>
+  );
+}
+
+function Metrics({p, r}) {
+  const nr=noRate(p), wrong=spoiled(p), pc=v=>`${(Math.abs(v)*100).toFixed(1)}%`, cf=Math.round(r.cf_mo), blankRent=!given(p.rent_mo);
+  const pre = blankRent ? 'No rent is entered, so this counts it as $0. ' : '', free = nr ? 'The loan payment is not counted until you enter an interest rate. ' : '';
+  const tone = c => wrong ? 'warn' : c; // never green while the loan can't be right
+  return (
+    <div className="metrics-grid">
+      <Metric lbl="Monthly Cash Flow" val={fd(r.cf_mo)} cls={tone(r.cf_mo>0?'pos':r.cf_mo>-800?'warn':'neg')}
+        sub={nr?'Loan payment not counted':wrong?'Check the down payment':cf<0?'You pay this much each month':cf>0?'Left over each month':'Breaks even'}
+        why={pre+free+(cf<0?`After all costs${nr?'':', the loan'} and money set aside for repairs, you'd add ${fd(-cf)} a month in the first year.`
+          :cf>0?`After all costs${nr?'':', the loan'} and money set aside for repairs, ${fd(cf)} a month is left in the first year.`:'In the first year, rent and costs cancel out.')}/>
+      <Metric lbl="Cap Rate" val={fp(r.cap)} cls={r.cap>=0.05?'pos':r.cap>=0.03?'warn':'neg'} sub="Target ≥ 5%; PNW often 3–4.5%"
+        why={pre+(r.cap<0?'First-year costs are more than the rent, even before any loan payment.':`Rent after costs earns ${pc(r.cap)} of the price in the first year, before any loan payment.`)}/>
+      <Metric lbl="Cash-on-Cash" val={r.tcash?fp(r.coc):'—'} cls={r.tcash?tone(r.coc>=0.08?'pos':r.coc>=0?'warn':'neg'):''} sub={r.tcash?'Target ≥ 8% for CF investors':'No upfront cash'}
+        why={!r.tcash?'This compares cash flow with your upfront cash, and the model has none.':pre+free+(r.coc<0?`In the first year you'd put in another ${pc(r.coc)} of your upfront cash.`:`The first year gives back ${pc(r.coc)} of your upfront cash.`)}/>
+      <Metric lbl="NOI" val={fd(r.noi)} sub="Before the loan payment"
+        why={pre+`Net operating income: ${fd(r.egi)} of first-year rent after vacancy, minus ${fd(r.toe)} of costs, before the loan.`}/>
+      <Metric lbl="DSCR" val={r.ann_pmt?fx(r.dscr):'—'} cls={r.ann_pmt?(r.dscr>=1.25?'pos':r.dscr>=1.0?'warn':'neg'):''} sub={r.ann_pmt?'Lenders need ≥ 1.25×':nr?'Needs an interest rate':'No loan payment'}
+        why={!r.ann_pmt?`This compares rent after costs with the loan payment. ${nr?'Enter an interest rate to see it.':'There is no loan payment to cover.'}`
+          :pre+(r.dscr<=0?'Rent doesn\'t cover the running costs, so nothing is left for the loan payment.':`Rent after costs covers ${(r.dscr*100).toFixed(0)}% of the loan payment.`)}/>
+      <Metric lbl="GRM" val={r.gyr?fx(r.grm):'—'} sub={r.gyr?'PNW typical 16–22×':'Needs a rent'}
+        why={r.gyr?`Gross rent multiplier: the price equals ${r.grm.toFixed(1)} years of rent, before vacancy and costs.`:'This compares the price with a year of rent. Enter a rent to see it.'}/>
+      <Metric lbl="1% Rule" val={r.one_pct?fp(r.one_pct):'—'} cls={r.one_pct?(r.one_pct>=0.01?'pos':'neg'):''} sub={r.one_pct?'≥ 1% ideal — rare in PNW':'Needs a rent'}
+        why={r.one_pct?`One month's rent is ${(r.one_pct*100).toFixed(2)}% of the price. The rule of thumb looks for 1% or more.`:'This compares one month\'s rent with the price. Enter a rent to see it.'}/>
+      <Metric lbl="Break-Even Occ." val={r.gyr?fp(r.be):'—'} cls={r.gyr?tone(r.be<=0.90?'pos':r.be<=0.95?'warn':'neg'):''} sub={r.gyr?'Min occupancy to cover all costs':'Needs a rent'}
+        why={!r.gyr?'This is how much of the year the home must be rented to cover all costs. Enter a rent to see it.'
+          :free+(r.be>1?`Costs are ${(r.be*100).toFixed(0)}% of a full year's rent, so rent can't cover them even with no vacancy.`:`The home must be rented about ${(r.be*100).toFixed(0)}% of the time to cover all costs.`)}/>
+    </div>
+  );
+}
+
+// p has the scenario applied; own is the same property without it
+function Overview({p, own, r, scenario}) {
   const be = breakEvens(p);
-  const cfcls = r.cf_mo>0?'pos':r.cf_mo>-800?'warn':'neg';
-  const capcls= r.cap>=0.05?'pos':r.cap>=0.03?'warn':'neg';
-  const coccls= r.coc>=0.08?'pos':r.coc>=0?'warn':'neg';
-  const dscrcls=r.dscr>=1.25?'pos':r.dscr>=1.0?'warn':'neg';
   return (
     <div>
       <div className="ov-bar"><button className="btn btn-ghost" onClick={()=>window.print()}>Print summary</button></div>
       <PrintSummary p={p} r={r} be={be} scenario={scenario}/>
+      <PlainWords p={p} r={r} scenario={scenario}/>
+      <ScenarioNote own={own} scenario={scenario}/>
       <ResearchSummary p={p}/>
       <GapNote p={p}/>
-      <div className="metrics-grid">
-        <div className="metric">
-          <div className="m-lbl">Monthly Cash Flow</div>
-          <div className={`m-val ${cfcls}`}>{fd(r.cf_mo)}</div>
-          <div className="m-sub">{r.cf_mo<0?'Appreciation play — writing a check':'Positive cash flow'}</div>
-        </div>
-        <div className="metric">
-          <div className="m-lbl">Cap Rate</div>
-          <div className={`m-val ${capcls}`}>{fp(r.cap)}</div>
-          <div className="m-sub">Target ≥ 5%; PNW often 3–4.5%</div>
-        </div>
-        <div className="metric">
-          <div className="m-lbl">Cash-on-Cash</div>
-          <div className={`m-val ${coccls}`}>{fp(r.coc)}</div>
-          <div className="m-sub">Target ≥ 8% for CF investors</div>
-        </div>
-        <div className="metric">
-          <div className="m-lbl">NOI</div>
-          <div className="m-val">{fd(r.noi)}</div>
-          <div className="m-sub">Before debt service</div>
-        </div>
-        <div className="metric">
-          <div className="m-lbl">DSCR</div>
-          <div className={`m-val ${dscrcls}`}>{fx(r.dscr)}</div>
-          <div className="m-sub">Lenders need ≥ 1.25×</div>
-        </div>
-        <div className="metric">
-          <div className="m-lbl">GRM</div>
-          <div className="m-val">{fx(r.grm)}</div>
-          <div className="m-sub">PNW typical 16–22×</div>
-        </div>
-        <div className="metric">
-          <div className="m-lbl">1% Rule</div>
-          <div className={`m-val ${r.one_pct>=0.01?'pos':'neg'}`}>{fp(r.one_pct)}</div>
-          <div className="m-sub">≥ 1% ideal — rare in PNW</div>
-        </div>
-        <div className="metric">
-          <div className="m-lbl">Break-Even Occ.</div>
-          <div className={`m-val ${r.be<=0.90?'pos':r.be<=0.95?'warn':'neg'}`}>{fp(r.be)}</div>
-          <div className="m-sub">Min occupancy to cover all costs</div>
-        </div>
-      </div>
+      <InputWarnings p={p}/>
+      <Metrics p={p} r={r}/>
+      <MonthlyMoney p={p} r={r}/>
 
       <WhatWorks p={p} r={r} be={be}/>
       <ValueCheck p={p}/>
@@ -1559,7 +1701,7 @@ function Overview({p, r, scenario}) {
         <Chart years={r.years}/>
       </div>
 
-      <div className="section-title" style={{marginBottom:8}}>Exit Analysis — {p.hold}-Year Hold</div>
+      <div className="section-title" style={{marginBottom:8}}>Exit Analysis — {holdYrs(p)}-Year Hold</div>
       <div className="exit-grid">
         <div className="exit-cell"><div className="e-lbl">Upfront Cash</div><div className="e-val">{fd(r.tcash)}</div></div>
         <div className="exit-cell"><div className="e-lbl">Total Out-of-Pocket</div><div className="e-val">{fd(r.oop)}</div></div>
@@ -1636,8 +1778,8 @@ function ProForma({r}) {
 }
 
 // ─── COMPARE TAB ─────────────────────────────────────────────────────────────
-function Compare({props}) {
-  const active = props.map((p,i)=>({p,r:calc(p),i})).filter(x=>x.r);
+function Compare({props, own, scenario}) {
+  const active = props.map((p,i)=>({p,r:calc(p),i,bad:spoiled(p)})).filter(x=>x.r);
   if (!active.length) return (
     <div className="empty">
       <div className="empty-icon">📊</div>
@@ -1649,6 +1791,7 @@ function Compare({props}) {
   const sign = v => v>0?'pos':v<0?'neg':'';
   const cut = (good, ok, low) => v => low ? (v<=good?'pos':v<=ok?'warn':'neg') : (v>=good?'pos':v>=ok?'warn':'neg');
   const nr = <span className="nf">Not researched</span>;
+  const needs = t => <>— <span className="nf">Needs a {t}</span></>, nameOf = x => x.p.name||`Prop ${String.fromCharCode(65+x.i)}`;
   const risks = (x, st) => x.p.risk ? Object.values(x.p.risk).filter(k=>k?.status===st).length : null;
   const count = k => x => flagList(x.p,k)?.length ?? null, reds = count('red_flags'), greens = count('green_flags');
   const rows = [
@@ -1662,27 +1805,27 @@ function Compare({props}) {
     {lbl:'Green flags',f:x=>greens(x)??nr,v:greens,tone:v=>v>0?'pos':'',star:false},
     {sec:'BASICS'},
     {lbl:'Purchase Price',f:x=>fd(parseFloat(x.p.price)||null)},
-    {lbl:'Hold (years)',f:x=>x.p.hold||'5'},
+    {lbl:'Hold (years)',f:x=>holdYrs(x.p)},
     {lbl:'Upfront Cash',f:x=>fd(x.r.tcash),v:x=>x.r.tcash,better:false},
     {lbl:'Total Out-of-Pocket',f:x=>fd(x.r.oop),v:x=>x.r.oop,better:false},
     {lbl:'Monthly Rent',f:x=>fd(parseFloat(x.p.rent_mo)||null),v:x=>parseFloat(x.p.rent_mo),better:true},
-    {lbl:'Monthly P&I',f:x=>fd(x.r.mp),v:x=>x.r.mp,better:false},
+    {lbl:'Monthly P&I',f:x=>noRate(x.p)?needs('rate'):fd(x.r.mp),v:x=>noRate(x.p)?null:x.r.mp,better:false},
     {sec:'KEY METRICS'},
     {lbl:'Cap Rate',f:x=>fp(x.r.cap),v:x=>x.r.cap,better:true,tone:cut(0.05,0.03)},
-    {lbl:'Cash-on-Cash',f:x=>fp(x.r.coc),v:x=>x.r.coc,better:true,tone:cut(0.08,0)},
+    {lbl:'Cash-on-Cash',f:x=>x.r.tcash?fp(x.r.coc):'—',v:x=>x.r.tcash?x.r.coc:null,better:true,tone:cut(0.08,0)},
     {lbl:'Monthly CF',f:x=>fd(x.r.cf_mo),v:x=>x.r.cf_mo,better:true,tone:v=>v>0?'pos':v>-800?'warn':'neg'},
     {lbl:'NOI',f:x=>fd(x.r.noi),v:x=>x.r.noi,better:true,tone:v=>v<0?'neg':''},
-    {lbl:'GRM',f:x=>fx(x.r.grm),v:x=>x.r.grm||null,better:false},
-    {lbl:'DSCR',f:x=>fx(x.r.dscr),v:x=>x.r.dscr,better:true,tone:cut(1.25,1)},
-    {lbl:'1% Rule',f:x=>fp(x.r.one_pct),v:x=>x.r.one_pct,better:true,tone:v=>v>=0.01?'pos':'neg'},
-    {lbl:'Break-Even Occ',f:x=>fp(x.r.be),v:x=>x.r.be||null,better:false,tone:cut(0.90,0.95,true)},
+    {lbl:'GRM',f:x=>x.r.gyr?fx(x.r.grm):needs('rent'),v:x=>x.r.grm||null,better:false},
+    {lbl:'DSCR',f:x=>x.r.ann_pmt?fx(x.r.dscr):noRate(x.p)?needs('rate'):'—',v:x=>x.r.ann_pmt?x.r.dscr:null,better:true,tone:cut(1.25,1)},
+    {lbl:'1% Rule',f:x=>x.r.one_pct?fp(x.r.one_pct):needs('rent'),v:x=>x.r.one_pct||null,better:true,tone:v=>v>=0.01?'pos':'neg'},
+    {lbl:'Break-Even Occ',f:x=>x.r.gyr?fp(x.r.be):needs('rent'),v:x=>x.r.gyr?x.r.be:null,better:false,tone:cut(0.90,0.95,true)},
     {sec:'EXIT'},
     {lbl:'Equity at Sale',f:x=>fd(x.r.equity),v:x=>x.r.equity,better:true,tone:sign},
     {lbl:'Cumulative CF',f:x=>fd(x.r.cum_cf),v:x=>x.r.cum_cf,better:true,tone:sign},
     {lbl:'Total Profit',f:x=>fd(x.r.profit),v:x=>x.r.profit,better:true,tone:sign},
     {lbl:'IRR',f:x=>fp(x.r.irr),v:x=>x.r.irr,better:true,tone:v=>v>0.06?'pos':v>0?'warn':'neg'},
   ];
-  const holds = new Set(active.map(x=>x.p.hold||'5'));
+  const holds = new Set(active.map(x=>holdYrs(x.p)));
   const notes = active.length<2 ? [] : [
     active.every(x=>x.r.cf_mo<0) && 'All of these lose money every month. ★ on cash flow only marks the smallest loss.',
     active.every(x=>x.r.profit<0) && 'None of these make a profit by the end of the hold.',
@@ -1691,22 +1834,27 @@ function Compare({props}) {
   return (<div>
     {active.length>1 && <div className="r-note">★ best of these. Green, yellow and red show whether a number is good on its own.</div>}
     {notes.map(n=><div key={n} className="gap-note">{n}</div>)}
+    {active.map(x=><InputWarnings key={x.i} p={x.p} name={nameOf(x)}/>)}
+    {scenario && active.map(x=>{ // where the scenario goes the opposite way to its name
+      const odd = scenarioDiffs(own[x.i], scenario).filter(d=>d.odd);
+      return odd.length>0 && <div key={x.i} className="gap-note"><b>{nameOf(x)}:</b> {words(scenario)} is {scenario==='conservative'?'rosier':'worse'} than your own numbers here. It uses {andList(odd.map(d=>`${d.v}% ${d.name} (yours is ${d.mine}%)`))}.</div>;
+    })}
     <table className="cmp-table">
       <thead><tr>
         <th>Metric</th>
-        {active.map(x=><th key={x.i} style={{color:COLORS[x.i]}}>{x.p.name||`Prop ${String.fromCharCode(65+x.i)}`}</th>)}
+        {active.map(x=><th key={x.i} style={{color:COLORS[x.i]}}>{nameOf(x)}</th>)}
       </tr></thead>
       <tbody>
         {rows.map((row,i)=>{
           if (row.sec) return <tr key={i} className="sec"><td colSpan={active.length+1}>{row.sec}</td></tr>;
-          const vals = row.v ? active.map(row.v).filter(v=>Number.isFinite(v)) : [];
+          const vals = row.v ? active.filter(x=>!x.bad).map(row.v) /* no ★ for results that can't be trusted */.filter(v=>Number.isFinite(v)) : [];
           const best = row.better ? Math.max(...vals) : Math.min(...vals);
           const mark = row.star!==false && vals.length>1 && vals.some(v=>v!==best);
           return (
             <tr key={i}>
               <td>{row.lbl}</td>
               {active.map(x=>{
-                const v = row.v?row.v(x):null, ok = Number.isFinite(v), top = mark&&ok&&v===best;
+                const v = row.v?row.v(x):null, ok = Number.isFinite(v), top = mark&&ok&&!x.bad&&v===best;
                 return <td key={x.i} className={`${ok&&row.tone?row.tone(v):''}${top?' best':''}`}>{top&&<span className="star" title="Best of these" aria-label="Best of these">★ </span>}{row.f(x)}</td>;
               })}
             </tr>
@@ -2003,6 +2151,17 @@ function App() {
     }
   };
 
+  // Research tabs only exist for a home with research: an empty slot goes to Overview
+  const deadEnd = !props[tab].id && DETAIL_TABS.some(([id])=>id===view);
+  React.useLayoutEffect(() => { if (deadEnd) setView('overview'); }, [deadEnd]);
+  // A new results or property tab starts at the top. A hidden pane (phones) can't scroll, so it waits until shown.
+  const resBody = useRef(null), atTop = useRef(null);
+  React.useLayoutEffect(() => {
+    const b=resBody.current, key=`${tab} ${view}`;
+    if (atTop.current===key || !b.clientHeight) return;
+    b.scrollTop = b.parentElement.scrollTop = 0; atTop.current = key; // the panel scrolls on desktop, the body on phones
+  }, [tab, view, pane]);
+
   const shown = props.map(p => withScenario(p, scenario)); // what the results use
   const r = calc(shown[tab]);
   const loaded = props.filter(p=>parseFloat(p.price)>0).length;
@@ -2096,17 +2255,17 @@ function App() {
               <button key={id} className={`res-tab${view===id?' active':''}`} onClick={()=>setView(id)}>{lbl}</button>
             ))}
           </div>
-          <div className="res-body">
+          <div className="res-body" ref={resBody}>
             {view==='overview' && (r
-              ? <Overview p={shown[tab]} r={r} scenario={scenario}/>
+              ? <Overview key={tab} p={shown[tab]} own={props[tab]} r={r} scenario={scenario}/>
               : <div className="empty"><div className="empty-icon">📊</div><div className="empty-text">Enter a purchase price to see results</div><div className="empty-sub">Or load a saved property, or paste research JSON</div>
                   {!props.some(p=>parseFloat(p.price)>0) && <button className="btn btn-ghost" style={{marginTop:8}} onClick={()=>{setProps(fillSlots(SAMPLES.map(p=>({...p}))));setTab(0);}}>Try sample properties</button>}</div>
             )}
             {view==='proforma' && (r
-              ? <ProForma r={r}/>
+              ? <><InputWarnings p={shown[tab]}/><ProForma r={r}/></>
               : <div className="empty"><div className="empty-icon">📈</div><div className="empty-text">Enter property data to see pro forma</div></div>
             )}
-            {view==='compare' && <Compare props={shown}/>}
+            {view==='compare' && <Compare props={shown} own={props} scenario={scenario}/>}
             {DETAIL_TABS.map(([id,,Tab])=>view===id && (props[tab].id
               ? <Tab key={id} p={props[tab]}/>
               : <div key={id} className="empty"><div className="empty-text">No research for this property</div><div className="empty-sub">Load one from the cloud to see its research</div></div>))}
