@@ -22,8 +22,13 @@ test('comparison is a consistent total order', () => {
   }
 });
 
-test('timestampVersion is valid and second-precision UTC', () => {
-  const v = timestampVersion(new Date('2026-12-30T18:05:12.345Z'));
-  assert.equal(v, '2026-12-30T18:05:12Z');
+test('ISO timestamps with milliseconds order by time', () => {
+  assert.deepEqual(newestFirst(['2026-12-29T00:00:00.000Z', '2026-12-29T00:00:00.999Z', '2026-12-28T23:59:59.999Z']),
+    ['2026-12-29T00:00:00.999Z', '2026-12-29T00:00:00.000Z', '2026-12-28T23:59:59.999Z']);
+});
+
+test('timestampVersion is full ISO-8601 UTC with milliseconds', () => {
+  const v = timestampVersion(new Date('2026-12-29T00:00:00.000Z'));
+  assert.equal(v, '2026-12-29T00:00:00.000Z');
   assert.match(v, VERSION_RE);
 });
