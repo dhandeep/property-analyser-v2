@@ -206,6 +206,26 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
 .r-table.list .nm{min-width:190px}
 .m-ver{font-family:var(--mono);font-size:10px;color:#A9B8C7;background:var(--surface2);border:1px solid var(--border);border-radius:3px;padding:1px 4px;max-width:150px}
 
+/* Deal decisions */
+.deal-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--border);border:1px solid var(--border);border-radius:var(--r);overflow:hidden}
+.deal-two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:0 24px}
+.r-table.num th:not(:first-child),.r-table.num td:not(:first-child){text-align:right;white-space:nowrap}
+.r-table.num td:not(:first-child){font-family:var(--mono)}
+.r-table .pos{color:var(--accent)}
+.r-table .neg{color:var(--red)}
+.vals{border:1px solid var(--border);border-radius:var(--r);background:var(--surface)}
+.val-row{display:grid;grid-template-columns:170px 1fr 170px;gap:14px;align-items:stretch;padding:0 14px;font-size:12px}
+.val-row .sub{font-size:10px;color:#A9B8C7}
+.val-row:hover{background:var(--surface2)}
+.val-l,.val-v{padding:8px 0}
+.val-v{text-align:right;font-family:var(--mono)}
+.val-v .sub{font-family:var(--sans)}
+.val-t{position:relative;min-height:38px}
+.val-t i{position:absolute;display:block}
+.val-p{top:0;bottom:0;width:2px;margin-left:-1px;background:var(--text);opacity:.55}
+.val-r{top:50%;height:6px;margin-top:-3px;border-radius:3px;min-width:4px;background:#8FA8FF66}
+.val-d{top:50%;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;background:#8FA8FF;box-shadow:0 0 0 2px var(--surface)}
+
 /* Tooltip */
 [data-tip]{position:relative}
 [data-tip]:hover::after{content:attr(data-tip);position:absolute;left:0;top:calc(100% + 4px);background:#1C2736;border:1px solid var(--border);color:var(--text);padding:6px 10px;border-radius:var(--r);font-size:10px;white-space:normal;width:220px;z-index:99;line-height:1.4;pointer-events:none}
@@ -218,6 +238,9 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
   .app-main{grid-template-columns:1fr;grid-template-rows:auto 1fr}
   .left-panel{border-right:none;border-bottom:1px solid var(--border);max-height:45vh}
   .exit-grid,.metrics-grid{grid-template-columns:1fr 1fr}
+  .deal-grid{grid-template-columns:1fr}
+  .val-row{grid-template-columns:1fr 1fr;gap:0 10px}
+  .val-t{grid-column:1 / -1;grid-row:2;min-height:22px}
 }
 </style>
 </head>
@@ -1043,6 +1066,114 @@ function InputPanel({prop:p, scenario, onChange}) {
   );
 }
 
+// ─── DEAL DECISIONS ──────────────────────────────────────────────────────────
+// Everything here is solved by re-running calc() with one input changed.
+// Finds x in [lo,hi] where f crosses zero; null if it doesn't cross
+const solve = (f, lo, hi) => {
+  let a=f(lo); const b=f(hi);
+  if (!Number.isFinite(a) || !Number.isFinite(b) || (a>0)===(b>0)) return null;
+  for (let i=0;i<60;i++) { const m=(lo+hi)/2, v=f(m); if ((v>0)===(a>0)) { lo=m; a=v; } else hi=m; }
+  return (lo+hi)/2;
+};
+const cfWith = (p, k) => v => calc({...p, [k]:String(v)})?.cf_mo;
+
+function WhatWorks({p, r}) {
+  const price=parseFloat(p.price), rent=parseFloat(p.rent_mo)||0, dp=parseFloat(p.dp_pct)||0, pos=r.cf_mo>=0;
+  const mp = solve(cfWith(p,'price'), 1, price*10);
+  const mr = solve(cfWith(p,'rent_mo'), 0, Math.max(rent,1000)*20);
+  const md = solve(cfWith(p,'dp_pct'), 0, 100);
+  const asks = (p.rent_comps||[]).map(c=>c.rent).filter(Number.isFinite), top = asks.length ? Math.max(...asks) : null;
+  const gap = (v, now) => now ? `${v>=now?'+':'-'}${Math.abs((v-now)/now*100).toFixed(0)}%` : '';
+  return (
+    <div className="r-sec">
+      <div className="section-title">What would make this deal work</div>
+      <div className="r-note">{pos ? 'It already covers its costs each month. These are the limits before it stops.' : 'Any one of these would bring first-year cash flow to $0 a month, with everything else unchanged.'}</div>
+      <div className="deal-grid">
+        <div className="metric"><div className="m-lbl">Highest price</div>
+          <div className="m-val">{mp==null?'None':fd(mp)}</div>
+          <div className="m-sub">{mp==null?'Rent doesn\'t cover the fixed costs at any price':`${gap(mp,price)} from ${fd(price)}`}</div></div>
+        <div className="metric"><div className="m-lbl">Lowest rent</div>
+          <div className="m-val">{mr==null?'None':`${fd(mr)}/mo`}</div>
+          <div className="m-sub">{mr==null?'No rent gets there':`${gap(mr,rent)}${rent?` from ${fd(rent)}`:''}`}{top!=null&&mr!=null&&<><br/>Highest rental found nearby: {fd(top)}</>}</div></div>
+        <div className="metric"><div className="m-lbl">Lowest down payment</div>
+          <div className="m-val">{md==null?(pos?'0%':'None'):`${(Math.ceil(md*10)/10).toFixed(1)}%`}</div>
+          <div className="m-sub">{md==null?(pos?'Works with no money down':'Loses money even with no loan'):`${fd(price*md/100)}, instead of ${fd(price*dp/100)} (${dp}%)`}</div></div>
+      </div>
+    </div>
+  );
+}
+
+const GROWTH_YEARS = [1,3,5,10];
+function GrowthCheck({p, r}) {
+  const m=p.market, a=parseFloat(p.appx_pct)||0, g=parseFloat(p.rent_grow_pct)||0;
+  const at3 = calc({...p, appx_pct:'3'});
+  const longest = k => m && [...GROWTH_YEARS].reverse().map(n=>[n,m[`${k}_growth_${n}yr_pct`]]).find(([,v])=>v!=null);
+  const lv=longest('value'), lr=longest('rent');
+  const warn = (input, l, what) => l && input-l[1]>=0.5 &&
+    `Your ${what} of ${input}% a year is ${(input-l[1]).toFixed(1)} points above this zip's ${l[0]===1?'last year':`${l[0]}-year average`} (${l[1]}%).${l[0]===1?' One year is a weak guide, but no longer figure was found.':''}`;
+  // The long average can hide a recent slowdown
+  const slow = (input, l, k, what) => {
+    const n = m && [5,3].find(y=>y<(l?.[0]||0) && m[`${k}_growth_${y}yr_pct`]!=null), v = n && m[`${k}_growth_${n}yr_pct`];
+    return n && input-v>=2 && `Your ${what} of ${input}% a year is close to this zip's ${l[0]}-year average (${l[1]}%), but the last ${n} years averaged only ${v}%.`;
+  };
+  const warns = [warn(a,lv,'appreciation') || slow(a,lv,'value','appreciation'), warn(g,lr,'rent growth') || slow(g,lr,'rent','rent growth')].filter(Boolean);
+  const tone = v => v==null?'':v>0?'pos':'neg';
+  const row = (l, f, k, t) => <tr><td>{l}</td><td className={t?tone(r[k]):''}>{f(r[k])}</td>{a!==3&&<td className={t?tone(at3[k]):''}>{f(at3[k])}</td>}</tr>;
+  return (
+    <div className="r-sec">
+      <div className="section-title">Growth reality check</div>
+      {warns.map(w=><div key={w} className="gap-note">{w}</div>)}
+      <div className="deal-two">
+        <div className="pf-scroll"><table className="r-table num">
+          <thead><tr><th>Growth per year</th><th>Your input</th>{GROWTH_YEARS.map(n=><th key={n}>Zip, {n} yr</th>)}</tr></thead>
+          <tbody>{[['Home value',a,'value'],['Rent',g,'rent']].map(([l,v,k])=>
+            <tr key={k}><td>{l}</td><td><b>{v}%</b></td>{GROWTH_YEARS.map(n=><td key={n}>{m?pctv(m[`${k}_growth_${n}yr_pct`]):<span className="nf">Not researched</span>}</td>)}</tr>)}</tbody>
+        </table></div>
+        <div className="pf-scroll"><table className="r-table num">
+          <thead><tr><th>After {p.hold||5} years</th><th>At {a}%</th>{a!==3&&<th>At 3%</th>}</tr></thead>
+          <tbody>{row('Sale price',fd,'sale')}{row('Total profit',fd,'profit',true)}{row('IRR',fp,'irr',true)}</tbody>
+        </table></div>
+      </div>
+    </div>
+  );
+}
+
+function ValueCheck({p}) {
+  const price=parseFloat(p.price), arv=parseFloat(p.arv)||null, o=p.offer||{}, s=statusOf(p), reno=parseFloat(p.reno)||0;
+  const old = (p.comps||[]).filter(c=>c.used_for_arv && c.status==='sold' && olderThanMonths(c.date,6)).length;
+  const low = p._meta?.confidence_low;
+  const rows = [
+    arv && {l:'After-repair value (ARV)', v:arv, note:[reno>0&&`after ${fd(reno)} of work`, Array.isArray(low)&&low.includes('arv')&&'low confidence', old>0&&`${old} sale${old===1?'':'s'} over 6 months old`].filter(Boolean).join(', ')},
+    ...(p.estimates||[]).filter(e=>e.kind==='value'&&e.amount!=null).map(e=>({l:`${words(e.source)} estimate`, v:e.amount, lo:e.low, hi:e.high, note:e.date})),
+    (o.fair_low!=null||o.fair_high!=null) && {l:'Fair price (research)', lo:o.fair_low??o.fair_high, hi:o.fair_high??o.fair_low, note:o.note||''},
+    s?.sold_price!=null && {l:'Sold for', v:s.sold_price, note:s.sold_date||''},
+  ].filter(Boolean);
+  if (!rows.length) return null;
+  const all=[price,...rows.flatMap(x=>[x.v,x.lo,x.hi])].filter(Number.isFinite);
+  const mn=Math.min(...all), mx=Math.max(...all), pad=(mx-mn)*0.08||mx*0.05, x=v=>`${(v-mn+pad)/(mx-mn+2*pad)*100}%`;
+  const diff = v => { const d=v-price; return Math.abs(d)<1 ? 'same as price' : `${fd(Math.abs(d))} ${d>0?'above':'below'} price`; };
+  return (
+    <div className="r-sec">
+      <div className="section-title">Price against value</div>
+      <div className="r-note">The line marks the price in your model, {fd(price)}. Points to its left are values below that price.</div>
+      <div className="vals">{rows.map(q=>{
+        const range = q.lo!=null&&q.hi!=null, text = q.v!=null ? fd(q.v) : q.lo===q.hi ? fd(q.lo) : `${fd(q.lo)} to ${fd(q.hi)}`;
+        const d = q.v!=null ? diff(q.v) : q.hi<price ? diff(q.hi) : q.lo>price ? diff(q.lo) : 'price is in range';
+        return (
+          <div key={q.l} className="val-row" title={`${q.l}: ${text}, ${d}${range&&q.v!=null?`. Range ${fd(q.lo)} to ${fd(q.hi)}`:''}`}>
+            <div className="val-l">{q.l}{q.note&&<div className="sub">{q.note}</div>}</div>
+            <div className="val-t" aria-hidden="true">
+              <i className="val-p" style={{left:x(price)}}/>
+              {range&&<i className="val-r" style={{left:x(q.lo),width:`calc(${x(q.hi)} - ${x(q.lo)})`}}/>}
+              {q.v!=null&&<i className="val-d" style={{left:x(q.v)}}/>}
+            </div>
+            <div className="val-v">{text}<div className="sub">{d}</div></div>
+          </div>);
+      })}</div>
+    </div>
+  );
+}
+
 // ─── OVERVIEW TAB ────────────────────────────────────────────────────────────
 function GapNote({p}) {
   const c = flagCounts(p);
@@ -1103,6 +1234,10 @@ function Overview({p, r}) {
           <div className="m-sub">Min occupancy to cover all costs</div>
         </div>
       </div>
+
+      <WhatWorks p={p} r={r}/>
+      <ValueCheck p={p}/>
+      <GrowthCheck p={p} r={r}/>
 
       <div className="chart-wrap">
         <div className="chart-lbl">10-Year Cash Flow — solid line: annual CF · dashed: cumulative</div>
