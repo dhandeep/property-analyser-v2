@@ -1,14 +1,21 @@
-# Handoff: deploy cloud loading
+# Handoff: cloud loading
 
 For a Claude Code session (or you) on the Mac, in a clone of
 `dhandeep/property-analyser-v2`. Start with `git pull` on `main`.
 
 ## Where things stand
 
-- `main` is at `0a9c5d7` and live at https://property.dhanjas.com (Pages deploys green).
-- The code for cloud loading is finished and tested. **Nothing is deployed to AWS yet.**
-- In the site, **☁ Load from cloud** stays hidden until `CLOUD_API` and
-  `GOOGLE_CLIENT_ID` are set in `index.html` (lines ~371–372, both `''` now).
+- **Cloud loading is deployed and working** (2026-12-29) at https://property.dhanjas.com:
+  sign-in and loading a property were tested on the live site.
+- `CLOUD_API` and `GOOGLE_CLIENT_ID` are set in `index.html`. If either is empty,
+  **☁ Load from cloud** is hidden.
+- AWS (us-east-1): stack `property-analyser-api`, table `property-analyser` with
+  point-in-time recovery on, allowlist in SSM. The budget alert is off (`AlertEmail` not set).
+- The table held 9 properties, one version each, at the time of the deploy.
+
+> **Don't upload `data/*.json` as they are.** Both files are older than the table's
+> versions. An upload is stamped with the current time, so the old data would become the
+> default on the site. Update the files from the table first, or upload only new files.
 
 What's built:
 
@@ -19,7 +26,7 @@ What's built:
 | Version ordering | `infra/src/versions.mjs` | Digit runs compare as numbers; highest version is the default |
 | SAM template | `infra/template.yaml` | IAM: GetItem/Query/Scan on the one table + read the SSM parameter; CORS only `https://property.dhanjas.com`; reserved concurrency 5; optional budget alert |
 | Upload script | `infra/scripts/put-property.mjs` | Uses your local AWS creds; validates against `data/_template.json` |
-| Full deploy guide | `infra/README.md` | Steps 0–6; this file is the short version |
+| Full deploy guide | `infra/README.md` | Steps 0–6, for a deploy from scratch |
 
 Tests: `cd infra && npm ci && npm test` → 26 pass.
 
@@ -30,69 +37,47 @@ Tests: `cd infra && npm ci && npm test` → 26 pass.
 Versions look like `2026-12-29T00:00:00.000Z`; uploads default to the current
 time in that format. All other values are strings, plus an optional `_meta` object.
 
-A table's key can't be changed. If the table exists with only `id`, delete and
-recreate it (step 2). Nothing has been uploaded yet, so nothing is lost.
+A table's key can't be changed in place. Don't delete the table to change it without
+exporting the data first. `describe-table`'s `ItemCount` can lag by hours; to see what is
+really there, use `aws dynamodb scan --table-name property-analyser --select COUNT`.
 
-## Steps
+## AWS access
+
+Use the restricted profile, not root:
 
 ```bash
-# 1. Tools and account
-brew install awscli aws-sam-cli node@22
-export AWS_REGION=us-east-1
-aws sts get-caller-identity            # confirm the right account
-
-# 2. Table (skip create-table if it already has id + version)
-aws dynamodb describe-table --table-name property-analyser \
-  --query 'Table.KeySchema' 2>/dev/null
-aws dynamodb create-table --table-name property-analyser \
-  --attribute-definitions AttributeName=id,AttributeType=S AttributeName=version,AttributeType=S \
-  --key-schema AttributeName=id,KeyType=HASH AttributeName=version,KeyType=RANGE \
-  --billing-mode PAY_PER_REQUEST
-aws dynamodb wait table-exists --table-name property-analyser
-aws dynamodb update-continuous-backups --table-name property-analyser \
-  --point-in-time-recovery-specification PointInTimeRecoveryEnabled=true
+export AWS_PROFILE=property-analyser AWS_REGION=us-east-1
+aws sts get-caller-identity            # expect the property-analyser-deploy role
 ```
 
-**3. Google OAuth client** (browser, free): Google Cloud Console → APIs & Services.
-- OAuth consent screen: External, leave in **Testing**, add your Gmail as a test user.
-- Credentials → Create OAuth client ID → **Web application**.
-  Authorized JavaScript origin: `https://property.dhanjas.com`
-  (optionally `http://localhost:8000` for local testing). No redirect URI needed.
-- Copy the client ID (`…apps.googleusercontent.com`). It is public, not a secret.
+It can read and add table items but **not delete** them, and it covers this stack, its
+Lambda and logs, and `/property-analyser/*` in SSM. Keep the stack name
+`property-analyser-api`, or the deploy is denied. The first deploy was done with another
+login, so a redeploy with this profile is untested: if an action is denied, add that
+permission to the role rather than going back to root.
+
+## Common tasks
+
+Node 22 is keg-only in Homebrew, so put it on the path first:
+`export PATH=/opt/homebrew/opt/node@22/bin:$PATH`
 
 ```bash
-# 4. Who may sign in (kept in SSM, not in the repo)
-aws ssm put-parameter --name /property-analyser/allowed-emails \
-  --type String --value "<your gmail>"
+# Upload a new property, or a new version of one (the id is the file name)
+cd infra && npm ci
+node scripts/put-property.mjs --dry-run ../data/<file>.json
+node scripts/put-property.mjs ../data/<file>.json
 
-# 5. Deploy the API
-cd infra
+# Redeploy after changing infra/src or infra/template.yaml
+npm test
 sam build
-sam deploy --guided --stack-name property-analyser-api
-#   GoogleClientId: <client ID from step 3>
-#   AlertEmail: optional, sets a $5/month budget alert
-#   Answer y to "ApiFunction Function Url has no authentication" (the Lambda checks the Google token)
-#   If it fails on reserved concurrency: --parameter-overrides ReservedConcurrency=0
-#   Note the ApiUrl output.
+sam deploy --stack-name property-analyser-api --resolve-s3 --capabilities CAPABILITY_IAM \
+  --parameter-overrides GoogleClientId=<GOOGLE_CLIENT_ID from index.html>
 
-# 6. Check: expect 401, plus access-control-allow-origin for the site
-curl -si "<ApiUrl>properties" -H "Origin: https://property.dhanjas.com" | head -20
-
-# 7. Upload properties
-npm ci
-node scripts/put-property.mjs --dry-run ../data/*.json
-node scripts/put-property.mjs ../data/*.json
+# Check the API: expect 401, plus access-control-allow-origin for the site
+curl -si "<CLOUD_API from index.html>/properties" -H "Origin: https://property.dhanjas.com" | head -20
 ```
 
-**8. Turn it on.** In `index.html` set:
-
-```js
-const CLOUD_API = '<ApiUrl, without trailing slash is fine>';
-const GOOGLE_CLIENT_ID = '<client ID>';
-```
-
-Commit and push to `main`. Then on the site: ☁ Load from cloud → sign in → pick
-up to 4 → Load. Each property loads its latest version unless another is picked.
+To change who can sign in, or to deploy from scratch, see `infra/README.md`.
 
 ## Rules to keep
 
