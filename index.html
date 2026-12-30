@@ -36,6 +36,8 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
 .btn-ghost{background:transparent;color:var(--muted);border-color:var(--border)}
 .status{font-size:11px;padding:3px 8px;border-radius:var(--r)}
 .status-ok{background:#00C9A720;color:var(--accent)}
+.status-warn{background:#FFB80020;color:var(--yellow)}
+.status .x{background:none;border:none;color:inherit;cursor:pointer;margin-left:6px;font-size:11px}
 .status-err{background:#FF475720;color:var(--red)}
 
 /* Property tabs */
@@ -61,6 +63,8 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
 .flag-badge.missing{background:#FF475730;color:var(--red)}
 .flag-badge.guessed{background:#FF8A3D30;color:#FF8A3D}
 .flag-badge.defaulted{background:#FFB80026;color:var(--yellow)}
+.field.flag-scen .field-inp{border-color:var(--accent);border-style:dashed;color:var(--muted)}
+.flag-badge.scen{background:#00C9A726;color:var(--accent)}
 .flag-badge.low{background:#8FA8FF26;color:#8FA8FF}
 .field-lbl[data-tip]:hover::after{white-space:pre-line}
 .has-note::before{content:'🛈 ';font-size:10px;color:#8FA8FF;text-decoration:none}
@@ -136,8 +140,11 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
 .cmp-table td:not(:first-child){text-align:right}
 .cmp-table tr:hover td{background:var(--surface2)}
 .cmp-table tr.sec td{background:var(--surface2);font-family:var(--sans);font-size:10px;font-weight:600;color:var(--accent);letter-spacing:.05em;text-transform:uppercase;padding:8px 12px 4px}
-.cmp-table .best{color:var(--accent);font-weight:600}
-.cmp-table .worst{color:var(--red)}
+.cmp-table .best{font-weight:600}
+.cmp-table .star{color:#8FA8FF}
+.cmp-table .pos{color:var(--accent)}
+.cmp-table .neg{color:var(--red)}
+.cmp-table .warn{color:var(--yellow)}
 
 /* Empty */
 .modal-bg{position:fixed;inset:0;background:#0008;display:flex;align-items:center;justify-content:center;z-index:200;padding:16px}
@@ -351,26 +358,34 @@ const SCENARIOS = {
   base:        {appx_pct:'4.0',rent_grow_pct:'3.0',ir_pct:'7.0',vac_pct:'5',exit_cap_pct:'5.0'},
   optimistic:  {appx_pct:'5.5',rent_grow_pct:'4.5',ir_pct:'6.5',vac_pct:'4',exit_cap_pct:'4.5'},
 };
-const SEED = [
-  {name:'Bothell SFH',type:'SFH',price:'650000',arv:'650000',closing:'13000',reno:'0',
+// A scenario is a temporary layer over the inputs: it never changes them
+const withScenario = (p, sc) => sc ? withoutFlags({...p, ...SCENARIOS[sc]}, Object.keys(SCENARIOS[sc])) : p;
+const SAMPLES = [
+  {name:'Sample house',type:'SFH',price:'650000',arv:'650000',closing:'13000',reno:'0',
    hoa_mo:'0',yr_built:'2005',sqft:'1800',beds:'3',baths:'2',
    dp_pct:'20',ir_pct:'7.0',term:'30',rent_mo:'2800',other_mo:'0',vac_pct:'5',
    ptax:'6500',ins:'1800',mgmt_pct:'8',rep_pct:'1.0',capex_pct:'0.5',landscape:'600',other_exp:'0',
    appx_pct:'3.5',hold:'5',sell_cost_pct:'6',rent_grow_pct:'3',exit_cap_pct:'5'},
-  {name:'Sixty-01 Condo',type:'Condo',price:'520000',arv:'520000',closing:'10000',reno:'0',
+  {name:'Sample condo',type:'Condo',price:'520000',arv:'520000',closing:'10000',reno:'0',
    hoa_mo:'650',yr_built:'2000',sqft:'950',beds:'2',baths:'1',
    dp_pct:'20',ir_pct:'7.0',term:'30',rent_mo:'2400',other_mo:'0',vac_pct:'5',
    ptax:'5200',ins:'900',mgmt_pct:'8',rep_pct:'0.5',capex_pct:'0.25',landscape:'0',other_exp:'0',
    appx_pct:'3.5',hold:'5',sell_cost_pct:'6',rent_grow_pct:'3',exit_cap_pct:'5'},
-  {name:'Property C',type:'SFH',price:'',arv:'',closing:'',reno:'0',hoa_mo:'0',yr_built:'',sqft:'',beds:'',baths:'',
-   dp_pct:'20',ir_pct:'7.0',term:'30',rent_mo:'',other_mo:'0',vac_pct:'5',
-   ptax:'',ins:'',mgmt_pct:'8',rep_pct:'1.0',capex_pct:'0.5',landscape:'0',other_exp:'0',
-   appx_pct:'3.5',hold:'5',sell_cost_pct:'6',rent_grow_pct:'3',exit_cap_pct:'5'},
-  {name:'Property D',type:'SFH',price:'',arv:'',closing:'',reno:'0',hoa_mo:'0',yr_built:'',sqft:'',beds:'',baths:'',
-   dp_pct:'20',ir_pct:'7.0',term:'30',rent_mo:'',other_mo:'0',vac_pct:'5',
-   ptax:'',ins:'',mgmt_pct:'8',rep_pct:'1.0',capex_pct:'0.5',landscape:'0',other_exp:'0',
-   appx_pct:'3.5',hold:'5',sell_cost_pct:'6',rent_grow_pct:'3',exit_cap_pct:'5'},
 ];
+const blank = i => ({name:`Property ${String.fromCharCode(65+i)}`,type:'SFH',price:'',arv:'',closing:'',reno:'0',hoa_mo:'0',
+  yr_built:'',sqft:'',beds:'',baths:'',dp_pct:'20',ir_pct:'7.0',term:'30',rent_mo:'',other_mo:'0',vac_pct:'5',
+  ptax:'',ins:'',mgmt_pct:'8',rep_pct:'1.0',capex_pct:'0.5',landscape:'0',other_exp:'0',
+  appx_pct:'3.5',hold:'5',sell_cost_pct:'6',rent_grow_pct:'3',exit_cap_pct:'5'});
+const SLOTS = 4;
+// Four slots: the given properties, then blanks (never samples)
+const fillSlots = list => Array.from({length:SLOTS}, (_,i) => list[i] || blank(i));
+// Say so when there are more properties than slots
+const loadMsg = (all) => {
+  const n = all.length, name = (d,i) => d?.name_address || d?.name || d?.address || d?.property || `#${i+SLOTS+1}`;
+  return n>SLOTS
+    ? {ok:true, warn:true, msg:`Loaded the first ${SLOTS} of ${n}. Left out: ${all.slice(SLOTS).map(name).join(', ')}`}
+    : {ok:true, msg:`Loaded ${n} propert${n===1?'y':'ies'}`};
+};
 const COLORS=['#00C9A7','#70AD47','#E7A320','#7030A0'];
 
 // ─── DATA GAPS ───────────────────────────────────────────────────────────────
@@ -870,7 +885,15 @@ function Chart({years}) {
 }
 
 // ─── FIELD ───────────────────────────────────────────────────────────────────
-function Field({label, tip, value, onChange, auto, type='number', placeholder, step, flag, note}) {
+function Field({label, tip, value, onChange, auto, type='number', placeholder, step, flag, note, scen}) {
+  if (scen!=null) return (
+    <div className="field flag-scen">
+      <span className="field-lbl has-tip" data-tip={`Set by the scenario. Your value (${value||'none'}) is kept. Turn the scenario off to edit it.`}>
+        {label}<span className="flag-badge scen">SCENARIO</span>
+      </span>
+      <input className="field-inp" type="text" value={scen} readOnly/>
+    </div>
+  );
   const fullTip = [flag && flag.text, note && `Research note: ${note}`, tip].filter(Boolean).join('\n\n');
   return (
     <div className={`field${flag?' flag-'+flag.kind:''}`}>
@@ -891,8 +914,8 @@ function Field({label, tip, value, onChange, auto, type='number', placeholder, s
 }
 
 // ─── INPUT PANEL ─────────────────────────────────────────────────────────────
-function InputPanel({prop:p, onChange}) {
-  const r = calc(p);
+function InputPanel({prop:p, scenario, onChange}) {
+  const r = calc(withScenario(p, scenario));
   // Editing a field means it's now your value: drop its gap flag
   const s = k => v => onChange(withoutFlags({...p,[k]:v}, [k]));
   const af = v => v!=null&&v!=='' ? fd(v) : '—';
@@ -939,7 +962,7 @@ function InputPanel({prop:p, onChange}) {
       <Field label="Down Payment %" tip="Enter 20 for 20%" value={p.dp_pct} onChange={s('dp_pct')} flag={fl('dp_pct')} note={nt('dp_pct')} placeholder="20" step="0.5"/>
       <Field label="↳ Down Payment $" auto value={r ? af(r.dp) : '—'}/>
       <Field label="↳ Loan Amount $" auto value={r ? af(r.loan) : '—'}/>
-      <Field label="Interest Rate %" tip="Enter 7 for 7%. Investment property rate." value={p.ir_pct} onChange={s('ir_pct')} flag={fl('ir_pct')} note={nt('ir_pct')} placeholder="7.0" step="0.125"/>
+      <Field label="Interest Rate %" tip="Enter 7 for 7%. Investment property rate." scen={SCENARIOS[scenario]?.ir_pct} value={p.ir_pct} onChange={s('ir_pct')} flag={fl('ir_pct')} note={nt('ir_pct')} placeholder="7.0" step="0.125"/>
       <Field label="Loan Term (yrs)" value={p.term} onChange={s('term')} flag={fl('term')} note={nt('term')} placeholder="30"/>
       <Field label="↳ Monthly P&I $" auto value={r ? af(r.mp) : '—'}/>
       <Field label="↳ Annual P&I $" auto value={r ? af(r.ann_pmt) : '—'}/>
@@ -949,7 +972,7 @@ function InputPanel({prop:p, onChange}) {
       <Field label="Monthly Rent $" tip="Market rent today — haircut Zillow Zestimate 5-8%" value={p.rent_mo} onChange={s('rent_mo')} flag={fl('rent_mo')} note={nt('rent_mo')} placeholder="2800"/>
       <Field label="Other Income $/mo" tip="Parking, storage, laundry, pet fees" value={p.other_mo} onChange={s('other_mo')} flag={fl('other_mo')} note={nt('other_mo')} placeholder="0"/>
       <Field label="↳ Gross Annual $" auto value={r ? af(r.gyr) : '—'}/>
-      <Field label="Vacancy %" tip="Enter 5 for 5% — PNW avg 4-5%" value={p.vac_pct} onChange={s('vac_pct')} flag={fl('vac_pct')} note={nt('vac_pct')} placeholder="5" step="0.5"/>
+      <Field label="Vacancy %" tip="Enter 5 for 5% — PNW avg 4-5%" scen={SCENARIOS[scenario]?.vac_pct} value={p.vac_pct} onChange={s('vac_pct')} flag={fl('vac_pct')} note={nt('vac_pct')} placeholder="5" step="0.5"/>
       <Field label="↳ EGI $" tip="Effective Gross Income after vacancy" auto value={r ? af(r.egi) : '—'}/>
 
       <div className="sec-head">D — Expenses (Annual)</div>
@@ -965,11 +988,11 @@ function InputPanel({prop:p, onChange}) {
       <Field label="↳ Expense Ratio" tip="50% rule of thumb" auto value={r ? ap(r.exp_r) : '—'}/>
 
       <div className="sec-head">F — Exit Assumptions</div>
-      <Field label="Appreciation %/yr" tip="PNW 10yr historical 4-5%. Enter 3.5 for 3.5%." value={p.appx_pct} onChange={s('appx_pct')} flag={fl('appx_pct')} note={nt('appx_pct')} placeholder="3.5" step="0.5"/>
+      <Field label="Appreciation %/yr" tip="PNW 10yr historical 4-5%. Enter 3.5 for 3.5%." scen={SCENARIOS[scenario]?.appx_pct} value={p.appx_pct} onChange={s('appx_pct')} flag={fl('appx_pct')} note={nt('appx_pct')} placeholder="3.5" step="0.5"/>
       <Field label="Hold (years)" value={p.hold} onChange={s('hold')} flag={fl('hold')} note={nt('hold')} placeholder="5"/>
       <Field label="Selling Costs %" tip="Agent + title ~6%. Enter 6." value={p.sell_cost_pct} onChange={s('sell_cost_pct')} flag={fl('sell_cost_pct')} note={nt('sell_cost_pct')} placeholder="6" step="0.5"/>
-      <Field label="Rent Growth %/yr" tip="PNW avg 3-5%/yr. Enter 3." value={p.rent_grow_pct} onChange={s('rent_grow_pct')} flag={fl('rent_grow_pct')} note={nt('rent_grow_pct')} placeholder="3" step="0.5"/>
-      <Field label="Exit Cap Rate %" tip="PNW residential 4-6%. Lower = higher exit price." value={p.exit_cap_pct} onChange={s('exit_cap_pct')} flag={fl('exit_cap_pct')} note={nt('exit_cap_pct')} placeholder="5" step="0.5"/>
+      <Field label="Rent Growth %/yr" tip="PNW avg 3-5%/yr. Enter 3." scen={SCENARIOS[scenario]?.rent_grow_pct} value={p.rent_grow_pct} onChange={s('rent_grow_pct')} flag={fl('rent_grow_pct')} note={nt('rent_grow_pct')} placeholder="3" step="0.5"/>
+      <Field label="Exit Cap Rate %" tip="PNW residential 4-6%. Lower = higher exit price." scen={SCENARIOS[scenario]?.exit_cap_pct} value={p.exit_cap_pct} onChange={s('exit_cap_pct')} flag={fl('exit_cap_pct')} note={nt('exit_cap_pct')} placeholder="5" step="0.5"/>
     </div>
   );
 }
@@ -1126,32 +1149,41 @@ function Compare({props}) {
     </div>
   );
 
-  const bestCF = Math.max(...active.map(x=>x.r.cf_mo));
+  // Color means good or bad on its own (same cutoffs as Overview). ★ marks the best of these.
+  const sign = v => v>0?'pos':v<0?'neg':'';
+  const cut = (good, ok, low) => v => low ? (v<=good?'pos':v<=ok?'warn':'neg') : (v>=good?'pos':v>=ok?'warn':'neg');
   const rows = [
     {sec:'BASICS'},
     {lbl:'Purchase Price',f:x=>fd(parseFloat(x.p.price)||null)},
+    {lbl:'Hold (years)',f:x=>x.p.hold||'5'},
     {lbl:'Upfront Cash',f:x=>fd(x.r.tcash),v:x=>x.r.tcash,better:false},
     {lbl:'Total Out-of-Pocket',f:x=>fd(x.r.oop),v:x=>x.r.oop,better:false},
     {lbl:'Monthly Rent',f:x=>fd(parseFloat(x.p.rent_mo)||null),v:x=>parseFloat(x.p.rent_mo),better:true},
-    {lbl:'Monthly P&I',f:x=>fd(x.r.mp),better:false},
+    {lbl:'Monthly P&I',f:x=>fd(x.r.mp),v:x=>x.r.mp,better:false},
     {sec:'KEY METRICS'},
-    {lbl:'Cap Rate',f:x=>fp(x.r.cap),v:x=>x.r.cap,better:true},
-    {lbl:'Cash-on-Cash',f:x=>fp(x.r.coc),v:x=>x.r.coc,better:true},
-    {lbl:'Monthly CF',f:x=>fd(x.r.cf_mo),v:x=>x.r.cf_mo,better:true},
-    {lbl:'NOI',f:x=>fd(x.r.noi),v:x=>x.r.noi,better:true},
-    {lbl:'GRM',f:x=>fx(x.r.grm),v:x=>x.r.grm,better:false},
-    {lbl:'DSCR',f:x=>fx(x.r.dscr),v:x=>x.r.dscr,better:true},
-    {lbl:'1% Rule',f:x=>fp(x.r.one_pct),v:x=>x.r.one_pct,better:true},
-    {lbl:'Break-Even Occ',f:x=>fp(x.r.be),v:x=>x.r.be,better:false},
+    {lbl:'Cap Rate',f:x=>fp(x.r.cap),v:x=>x.r.cap,better:true,tone:cut(0.05,0.03)},
+    {lbl:'Cash-on-Cash',f:x=>fp(x.r.coc),v:x=>x.r.coc,better:true,tone:cut(0.08,0)},
+    {lbl:'Monthly CF',f:x=>fd(x.r.cf_mo),v:x=>x.r.cf_mo,better:true,tone:v=>v>0?'pos':v>-800?'warn':'neg'},
+    {lbl:'NOI',f:x=>fd(x.r.noi),v:x=>x.r.noi,better:true,tone:v=>v<0?'neg':''},
+    {lbl:'GRM',f:x=>fx(x.r.grm),v:x=>x.r.grm||null,better:false},
+    {lbl:'DSCR',f:x=>fx(x.r.dscr),v:x=>x.r.dscr,better:true,tone:cut(1.25,1)},
+    {lbl:'1% Rule',f:x=>fp(x.r.one_pct),v:x=>x.r.one_pct,better:true,tone:v=>v>=0.01?'pos':'neg'},
+    {lbl:'Break-Even Occ',f:x=>fp(x.r.be),v:x=>x.r.be||null,better:false,tone:cut(0.90,0.95,true)},
     {sec:'EXIT'},
-    {lbl:'Equity at Sale',f:x=>fd(x.r.equity),v:x=>x.r.equity,better:true},
-    {lbl:'Cumulative CF',f:x=>fd(x.r.cum_cf),v:x=>x.r.cum_cf,better:true},
-    {lbl:'Total Profit',f:x=>fd(x.r.profit),v:x=>x.r.profit,better:true},
-    {lbl:'IRR',f:x=>fp(x.r.irr),v:x=>x.r.irr,better:true},
-    {sec:'WINNER'},
-    {lbl:'Best Monthly CF',winner:true},
+    {lbl:'Equity at Sale',f:x=>fd(x.r.equity),v:x=>x.r.equity,better:true,tone:sign},
+    {lbl:'Cumulative CF',f:x=>fd(x.r.cum_cf),v:x=>x.r.cum_cf,better:true,tone:sign},
+    {lbl:'Total Profit',f:x=>fd(x.r.profit),v:x=>x.r.profit,better:true,tone:sign},
+    {lbl:'IRR',f:x=>fp(x.r.irr),v:x=>x.r.irr,better:true,tone:v=>v>0.06?'pos':v>0?'warn':'neg'},
   ];
-  return (
+  const holds = new Set(active.map(x=>x.p.hold||'5'));
+  const notes = active.length<2 ? [] : [
+    active.every(x=>x.r.cf_mo<0) && 'All of these lose money every month. ★ on cash flow only marks the smallest loss.',
+    active.every(x=>x.r.profit<0) && 'None of these make a profit by the end of the hold.',
+    holds.size>1 && 'Hold periods differ, so profit and equity cover different lengths of time.',
+  ].filter(Boolean);
+  return (<div>
+    {active.length>1 && <div className="r-note">★ best of these. Green, yellow and red show whether a number is good on its own.</div>}
+    {notes.map(n=><div key={n} className="gap-note">{n}</div>)}
     <table className="cmp-table">
       <thead><tr>
         <th>Metric</th>
@@ -1160,34 +1192,27 @@ function Compare({props}) {
       <tbody>
         {rows.map((row,i)=>{
           if (row.sec) return <tr key={i} className="sec"><td colSpan={active.length+1}>{row.sec}</td></tr>;
-          if (row.winner) return (
-            <tr key={i}>
-              <td>★ Best Monthly CF</td>
-              {active.map(x=><td key={x.i} className={x.r.cf_mo===bestCF?'best':''}>{x.r.cf_mo===bestCF?'✓ BEST':''}</td>)}
-            </tr>
-          );
-          const vals = row.v ? active.map(x=>row.v(x)).filter(v=>v!=null) : null;
-          const best = vals ? (row.better?Math.max(...vals):Math.min(...vals)) : null;
-          const worst= vals ? (row.better?Math.min(...vals):Math.max(...vals)) : null;
+          const vals = row.v ? active.map(row.v).filter(v=>Number.isFinite(v)) : [];
+          const best = row.better ? Math.max(...vals) : Math.min(...vals);
+          const mark = vals.length>1 && vals.some(v=>v!==best);
           return (
             <tr key={i}>
               <td>{row.lbl}</td>
               {active.map(x=>{
-                const v = row.v?row.v(x):null;
-                const cls = vals&&vals.length>1&&v!=null ? (v===best?'best':v===worst?'worst':'') : '';
-                return <td key={x.i} className={cls}>{row.f(x)}</td>;
+                const v = row.v?row.v(x):null, ok = Number.isFinite(v), top = mark&&ok&&v===best;
+                return <td key={x.i} className={`${ok&&row.tone?row.tone(v):''}${top?' best':''}`}>{top&&<span className="star" title="Best of these" aria-label="Best of these">★ </span>}{row.f(x)}</td>;
               })}
             </tr>
           );
         })}
       </tbody>
     </table>
-  );
+  </div>);
 }
 
 // ─── APP ─────────────────────────────────────────────────────────────────────
 function App() {
-  const [props, setProps] = useState(SEED);
+  const [props, setProps] = useState(() => fillSlots([]));
   const [tab, setTab] = useState(0);
   const [view, setView] = useState('overview');
   const [scenario, setScenario] = useState(null);
@@ -1204,7 +1229,7 @@ function App() {
     // Reset file input so same file can be re-selected
     e.target.value = '';
 
-    const readers = files.slice(0,4).map(file =>
+    const readers = files.map(file =>
       new Promise((resolve, reject) => {
         const fr = new FileReader();
         fr.onload = ev => {
@@ -1220,21 +1245,20 @@ function App() {
       .then(dataArr => {
         // Flatten: each file may be a single object or an array
         const flat = dataArr.flatMap(d => Array.isArray(d) ? d : [d]);
-        const next = flat.slice(0,4).map((d,i) => normalize(d, i));
-        while (next.length < 4) next.push({...SEED[next.length]});
-        // Load into first available slots (don't overwrite all if loading 1 file)
-        if (files.length === 1) {
-          // Single file: load into the currently active tab
+        const st = loadMsg(flat);
+        setStatus(null);
+        // One property goes into the current tab; several replace all four slots
+        if (flat.length === 1) {
           const updated = [...props];
-          updated[tab] = next[0];
+          updated[tab] = normalize(flat[0], tab);
           setProps(updated);
           setLoadStatus({ok:true, msg:`Loaded into ${COLORS[tab]?'':''}${props[tab].name||'Property '+(String.fromCharCode(65+tab))}`});
         } else {
-          setProps(next);
-          setLoadStatus({ok:true, msg:`Loaded ${flat.length} propert${flat.length===1?'y':'ies'}`});
+          setProps(fillSlots(flat.slice(0,SLOTS).map((d,i) => normalize(d, i)))); setTab(0);
+          setLoadStatus(st);
         }
         setView('overview');
-        setTimeout(()=>setLoadStatus(null), 3000);
+        if (!st.warn) setTimeout(()=>setLoadStatus(x=>x?.warn?x:null), 3000);
       })
       .catch(err => {
         setLoadStatus({ok:false, msg:err.message});
@@ -1244,11 +1268,7 @@ function App() {
 
   const updateProp = (i,val) => { const n=[...props]; n[i]=val; setProps(n); };
 
-  const applyScenario = s => {
-    const next = s===scenario ? null : s;
-    setScenario(next);
-    if (next) setProps(prev=>prev.map(p=>withoutFlags({...p,...SCENARIOS[next]}, Object.keys(SCENARIOS[next]))));
-  };
+  const applyScenario = s => setScenario(s===scenario ? null : s);
 
   // Normalize any Claude research JSON shape → internal flat prop object
   const normalize = (d, seedIdx) => {
@@ -1358,13 +1378,11 @@ function App() {
       updated[tab] = normalize(items[0], tab);
       setProps(updated);
     } else {
-      const next = items.slice(0,4).map((d,i) => normalize(d, i));
-      while (next.length < 4) next.push({...SEED[next.length]});
-      setProps(next); setTab(0);
+      setProps(fillSlots(items.slice(0,SLOTS).map((d,i) => normalize(d, i)))); setTab(0);
     }
-    setCloudOpen(false); setView('overview');
+    setCloudOpen(false); setView('overview'); setStatus(null);
     setLoadStatus({ok:true, msg:`Loaded ${items.length} from cloud`});
-    setTimeout(()=>setLoadStatus(null), 3000);
+    setTimeout(()=>setLoadStatus(x=>x?.warn?x:null), 3000);
   };
 
   const parsePaste = () => {
@@ -1375,19 +1393,17 @@ function App() {
       const data = JSON.parse(txt);
       // Accept: array, single object, or {properties:[...]}
       const arr = Array.isArray(data) ? data : data.properties ? data.properties : [data];
-      const next = arr.slice(0,4).map((d,i) => normalize(d, i));
-      while (next.length < 4) next.push({...SEED[next.length]});
-      setProps(next); setTab(0); setView('overview');
-      setStatus({ok:true, msg:`Loaded ${arr.length} propert${arr.length===1?'y':'ies'}`});
+      setProps(fillSlots(arr.slice(0,SLOTS).map((d,i) => normalize(d, i)))); setTab(0); setView('overview');
+      setStatus(loadMsg(arr)); setLoadStatus(null);
     } catch(e) {
       setStatus({ok:false, msg:`Parse error: ${e.message}`});
     }
   };
 
-  const r = calc(props[tab]);
-  const scDesc = scenario==='conservative'?'Appx 3% · Rent +2% · Rate 7.5%':
-                 scenario==='optimistic'?'Appx 5.5% · Rent +4.5% · Rate 6.5%':
-                 scenario==='base'?'Appx 4% · Rent +3% · Rate 7%':'';
+  const shown = props.map(p => withScenario(p, scenario)); // what the results use
+  const r = calc(shown[tab]);
+  const sv = SCENARIOS[scenario];
+  const scDesc = sv && `Appreciation ${sv.appx_pct}% · Rent +${sv.rent_grow_pct}% · Rate ${sv.ir_pct}% · Vacancy ${sv.vac_pct}% · Exit cap ${sv.exit_cap_pct}%. Your inputs are kept.`;
 
   return (
     <div style={{display:'flex',flexDirection:'column',height:'100vh'}}>
@@ -1399,7 +1415,7 @@ function App() {
         </span>
         <div style={{marginLeft:'auto',display:'flex',alignItems:'center',gap:8}}>
           {loadStatus && (
-            <span className={`status ${loadStatus.ok?'status-ok':'status-err'}`}>{loadStatus.msg}</span>
+            <span className={`status ${loadStatus.warn?'status-warn':loadStatus.ok?'status-ok':'status-err'}`}>{loadStatus.msg}{loadStatus.warn&&<button className="x" aria-label="Dismiss" onClick={()=>setLoadStatus(null)}>✕</button>}</span>
           )}
           <button
             className="btn btn-ghost"
@@ -1434,7 +1450,7 @@ function App() {
             <div className="paste-actions">
               <button className="btn btn-primary" onClick={parsePaste}>Parse & Load</button>
               <button className="btn btn-ghost" onClick={()=>{setPaste('');setStatus(null)}}>Clear</button>
-              {status&&<span className={`status ${status.ok?'status-ok':'status-err'}`}>{status.msg}</span>}
+              {status&&<span className={`status ${status.warn?'status-warn':status.ok?'status-ok':'status-err'}`}>{status.msg}</span>}
             </div>
           </div>
           <div className="prop-tabs">
@@ -1447,7 +1463,7 @@ function App() {
               </button>
             ))}
           </div>
-          <InputPanel prop={props[tab]} onChange={v=>updateProp(tab,v)}/>
+          <InputPanel prop={props[tab]} scenario={scenario} onChange={v=>updateProp(tab,v)}/>
         </div>
 
         {/* Right */}
@@ -1468,14 +1484,15 @@ function App() {
           </div>
           <div className="res-body">
             {view==='overview' && (r
-              ? <Overview p={props[tab]} r={r}/>
-              : <div className="empty"><div className="empty-icon">📊</div><div className="empty-text">Enter a purchase price to see results</div><div className="empty-sub">Or paste a Claude research JSON above</div></div>
+              ? <Overview p={shown[tab]} r={r}/>
+              : <div className="empty"><div className="empty-icon">📊</div><div className="empty-text">Enter a purchase price to see results</div><div className="empty-sub">Or load a saved property, or paste research JSON</div>
+                  {!props.some(p=>parseFloat(p.price)>0) && <button className="btn btn-ghost" style={{marginTop:8}} onClick={()=>{setProps(fillSlots(SAMPLES.map(p=>({...p}))));setTab(0);}}>Try sample properties</button>}</div>
             )}
             {view==='proforma' && (r
               ? <ProForma r={r}/>
               : <div className="empty"><div className="empty-icon">📈</div><div className="empty-text">Enter property data to see pro forma</div></div>
             )}
-            {view==='compare' && <Compare props={props}/>}
+            {view==='compare' && <Compare props={shown}/>}
             {DETAIL_TABS.map(([id,,Tab])=>view===id && (props[tab].id
               ? <Tab key={id} p={props[tab]}/>
               : <div key={id} className="empty"><div className="empty-text">No research for this property</div><div className="empty-sub">Load one from the cloud to see its research</div></div>))}
