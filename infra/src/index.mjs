@@ -1,14 +1,18 @@
-// Read-only API for the property-analyser DynamoDB table.
-//   GET /properties       → [{id, name, type, price}, ...]
-//   GET /properties/{id}  → full item
+// Read-only API for the property-analyser DynamoDB table
+// (partition key "id", sort key "version", both strings).
+//   GET /properties                     → {items:[{id, name, type, price, version, versions}]}
+//                                           one entry per id; version = highest, versions newest first
+//   GET /properties/{id}                → full item, highest version
+//   GET /properties/{id}?version=<v>    → full item, that version
 // Every request needs "Authorization: Bearer <Google ID token>" for an email
 // listed in the SSM parameter ALLOWED_EMAILS_PARAM (comma-separated).
 // CORS is handled by the function URL config.
 
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, GetCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, GetCommand, QueryCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
 import { SSMClient, GetParameterCommand } from '@aws-sdk/client-ssm';
 import { AuthError, createVerifier, googleJwks } from './google-auth.mjs';
+import { VERSION_RE, newestFirst } from './versions.mjs';
 
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,99}$/;
 
@@ -35,18 +39,19 @@ export function createHandler({ authorize, ddb, table }) {
 
     try {
       if (path === '/properties') {
-        const items = [];
-        let ExclusiveStartKey;
-        do {
-          const out = await ddb.send(new ScanCommand({
-            TableName: table,
-            ProjectionExpression: 'id, #n, #t, price',
-            ExpressionAttributeNames: { '#n': 'name', '#t': 'type' },
-            ExclusiveStartKey,
-          }));
-          items.push(...(out.Items || []));
-          ExclusiveStartKey = out.LastEvaluatedKey;
-        } while (ExclusiveStartKey);
+        const rows = await readAll(ddb, ScanCommand, {
+          TableName: table,
+          ProjectionExpression: 'id, #v, #n, #t, price',
+          ExpressionAttributeNames: { '#v': 'version', '#n': 'name', '#t': 'type' },
+        });
+        const byId = new Map();
+        for (const r of rows) byId.set(r.id, [...(byId.get(r.id) || []), r]);
+        const items = [...byId.values()].map(group => {
+          const versions = newestFirst(group.map(r => r.version));
+          const latest = group.find(r => r.version === versions[0]);
+          return { id: latest.id, name: latest.name, type: latest.type, price: latest.price,
+                   version: versions[0], versions };
+        });
         items.sort((a, b) => String(a.name || a.id).localeCompare(String(b.name || b.id)));
         return json(200, { items });
       }
@@ -55,7 +60,20 @@ export function createHandler({ authorize, ddb, table }) {
       if (m) {
         const id = decodeURIComponent(m[1]);
         if (!ID_RE.test(id)) return json(400, { error: 'invalid id' });
-        const out = await ddb.send(new GetCommand({ TableName: table, Key: { id } }));
+        let version = event.queryStringParameters?.version;
+        if (version != null && !VERSION_RE.test(version)) return json(400, { error: 'invalid version' });
+        if (version == null) {
+          const rows = await readAll(ddb, QueryCommand, {
+            TableName: table,
+            KeyConditionExpression: '#id = :id',
+            ProjectionExpression: '#v',
+            ExpressionAttributeNames: { '#id': 'id', '#v': 'version' },
+            ExpressionAttributeValues: { ':id': id },
+          });
+          if (!rows.length) return json(404, { error: 'not found' });
+          version = newestFirst(rows.map(r => r.version))[0];
+        }
+        const out = await ddb.send(new GetCommand({ TableName: table, Key: { id, version } }));
         if (!out.Item) return json(404, { error: 'not found' });
         return json(200, out.Item);
       }
@@ -66,6 +84,18 @@ export function createHandler({ authorize, ddb, table }) {
       return json(500, { error: 'internal error' });
     }
   };
+}
+
+// Follow LastEvaluatedKey until every page is read
+async function readAll(ddb, Command, input) {
+  const items = [];
+  let ExclusiveStartKey;
+  do {
+    const out = await ddb.send(new Command({ ...input, ExclusiveStartKey }));
+    items.push(...(out.Items || []));
+    ExclusiveStartKey = out.LastEvaluatedKey;
+  } while (ExclusiveStartKey);
+  return items;
 }
 
 // ── Lambda wiring ────────────────────────────────────────────────────────────

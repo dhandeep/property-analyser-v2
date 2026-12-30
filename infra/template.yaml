@@ -6,7 +6,7 @@ Parameters:
   TableName:
     Type: String
     Default: property-analyser
-    Description: Existing DynamoDB table (partition key "id", string)
+    Description: Existing DynamoDB table (partition key "id", sort key "version", both strings)
   GoogleClientId:
     Type: String
     AllowedPattern: '^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$'
@@ -61,7 +61,7 @@ Resources:
         - Statement:
             - Sid: ReadTable
               Effect: Allow
-              Action: [dynamodb:GetItem, dynamodb:Scan]
+              Action: [dynamodb:GetItem, dynamodb:Query, dynamodb:Scan]
               Resource: !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/${TableName}
             - Sid: ReadAllowedEmails
               Effect: Allow

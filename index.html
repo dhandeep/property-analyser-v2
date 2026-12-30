@@ -146,6 +146,8 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--s
 .modal-row:hover{background:var(--surface2)}
 .modal-row.dim{opacity:.4;cursor:not-allowed}
 .modal-row .m-price{margin-left:auto;font-family:var(--mono);color:var(--muted)}
+.modal-row .m-ver{font-family:var(--mono);font-size:10px;color:var(--muted);background:var(--surface2);border:1px solid var(--border);border-radius:3px;padding:1px 4px;max-width:150px}
+.cloud-tag{margin:10px 16px 0;font-size:10px;color:var(--muted);font-family:var(--mono)}
 .modal-foot{padding:10px 16px;border-top:1px solid var(--border);display:flex;gap:8px;align-items:center}
 .empty{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:60px 24px;text-align:center;gap:8px}
 .empty-icon{font-size:36px;opacity:.25}
@@ -411,6 +413,7 @@ function CloudPicker({onLoad, onClose}) {
   const [err, setErr] = useState(null);
   const [needAuth, setNeedAuth] = useState(!signedIn());
   const [sel, setSel] = useState([]);
+  const [ver, setVer] = useState({}); // id → chosen version; default is the highest
   const [busy, setBusy] = useState(false);
   const btnRef = useRef(null);
 
@@ -437,7 +440,11 @@ function CloudPicker({onLoad, onClose}) {
   const load = async () => {
     setBusy(true); setErr(null);
     try {
-      const full = await Promise.all(sel.map(id => cloudGet('/properties/' + encodeURIComponent(id))));
+      const chosen = id => ver[id] ?? items.find(it => it.id === id)?.version;
+      const full = await Promise.all(sel.map(id => {
+        const v = chosen(id);
+        return cloudGet('/properties/' + encodeURIComponent(id) + (v ? '?version=' + encodeURIComponent(v) : ''));
+      }));
       onLoad(full);
     } catch (e) {
       if (e instanceof NeedSignIn) setNeedAuth(true);
@@ -466,6 +473,12 @@ function CloudPicker({onLoad, onClose}) {
               <label key={it.id} className={`modal-row${full?' dim':''}`}>
                 <input type="checkbox" checked={on} disabled={full} onChange={() => toggle(it.id)}/>
                 <span>{it.name || it.id}<span style={{color:'var(--muted)'}}>{it.type ? ` · ${it.type}` : ''}</span></span>
+                {(it.versions?.length || 0) > 1
+                  ? <select className="m-ver" title="Version" value={ver[it.id] ?? it.version}
+                      onChange={e => setVer(v => ({...v, [it.id]: e.target.value}))}>
+                      {it.versions.map((v, i) => <option key={v} value={v}>{v}{i === 0 ? ' (latest)' : ''}</option>)}
+                    </select>
+                  : it.version ? <span className="m-ver" title="Version">{it.version}</span> : null}
                 <span className="m-price">{it.price ? fd(parseFloat(it.price)) : ''}</span>
               </label>
             );
@@ -555,6 +568,7 @@ function InputPanel({prop:p, onChange}) {
     .filter(([k]) => counts[k]);
   return (
     <div className="inputs-body">
+      {p.id && p.version && <div className="cloud-tag" title="Loaded from the cloud">☁ {p.id} · {p.version}</div>}
       {(chips.length > 0 || redFlags.length > 0) && (
         <div className="gap-banner">
           {chips.length > 0 && (
@@ -987,6 +1001,7 @@ function App() {
 
     // Carry identity and research notes through untouched (calc() ignores them)
     if (d.id != null && d.id !== '') flat.id = String(d.id);
+    if (d.version != null && d.version !== '') flat.version = String(d.version);
     if (d._meta && typeof d._meta === 'object') flat._meta = d._meta;
 
     return flat;
