@@ -62,11 +62,15 @@ All % fields are plain numbers: enter `7` for 7%, not `0.07`.
 
 ### Right panel — Results
 
-**Overview** — key metrics card + 10-year cash flow chart + exit analysis stack
+**Overview** — plain-words summary, monthly money table, key metrics + 10-year cash flow chart + exit analysis stack
 
 **10-Yr Pro Forma** — year-by-year table: rent growth, expense inflation, NOI, cash flow, property value, cumulative CF
 
+**What if** — test offers, stress cases, loan options and a cash reserve. Nothing here changes the inputs
+
 **Compare All** — all 4 properties side by side, best/worst highlighted
+
+**To check** — due-diligence list built from gaps in the research (cloud properties only)
 
 ### Scenario bar
 Toggles Conservative / Base / Optimistic across all properties at once:
